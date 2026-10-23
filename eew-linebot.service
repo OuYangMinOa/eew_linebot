@@ -1,0 +1,16 @@
+[Unit]
+Description=EEW LINE Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/eewlinebot
+ExecStart=/home/ubuntu/eewlinebot/.venv/bin/eew-linebot
+Environment=PYTHONUNBUFFERED=1
+Restart=always
+RestartSec=3
+MemoryMax=200M
+
+[Install]
+WantedBy=multi-user.target
