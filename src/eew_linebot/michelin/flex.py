@@ -16,24 +16,27 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 
+from .. import flexkit as fk
+from ..flexkit import ACCENT, CANVAS, INK, MUTED, OK, PAPER, RULE, TEXT, WARN, WHITE
+from ..flexkit import body as _body
+from ..flexkit import box as _box
+from ..flexkit import footer as _footer
+from ..flexkit import grid as _grid
+from ..flexkit import link_button as _link_button
+from ..flexkit import open_uri as _open
+from ..flexkit import pill as _pill
+from ..flexkit import rule as _rule
+from ..flexkit import span as _span
+from ..flexkit import text as _text
 from .models import DaySlots, Notice, Outcome, Venue
 from .query import MEALS, WEEKDAY_NAMES, Query, day_label, md, next_weekend, weekend
 from .service import SITE, View, broaden, conditions_text, detail_query, refinements, single_day, updated_text
 
-INK = "#1C1A17"
-TEXT = "#6B645A"
-MUTED = "#9A9184"
-PAPER = "#FBF8F2"
-CANVAS = "#F4F0E8"
-RULE = "#E2DACB"
-WHITE = "#FFFFFF"
+# 米其林自己的顏色（共用的紙色、墨色在 flexkit）
 STAR = "#B91C1C"
 STAR_SOFT = "#F9DADA"
-ACCENT = "#C2410C"
-OK = "#2F7D4F"
 OK_FILL = "#CFE3D4"
 OK_LINE = "#8DB596"
-WARN = "#B45309"
 WARN_FILL = "#F7E8D6"
 FULL_FILL = "#E9E5DD"
 
@@ -53,38 +56,17 @@ DETAIL_CARDS = 4
 SPACE = "  "
 
 
-# ---- 小零件 ----
-
-
-def _text(text: str, size: str = "sm", color: str = INK, **extra) -> dict:
-    node = {"type": "text", "text": text or " ", "size": size, "color": color}
-    node.update({k: v for k, v in extra.items() if v is not None})
-    return node
-
-
-def _box(layout: str, contents: list, **extra) -> dict:
-    node = {"type": "box", "layout": layout, "contents": contents}
-    node.update({k: v for k, v in extra.items() if v is not None})
-    return node
-
-
-def _span(text: str, **extra) -> dict:
-    return {"type": "span", "text": text, **extra}
+# ---- 小零件（通用的在 flexkit，這裡是米其林專用的） ----
 
 
 def _say(label: str, query: Query | str) -> dict:
     """按下去等於傳出這段指令文字（按鈕、Quick Reply 一定要有 label）"""
-    text = query if isinstance(query, str) else query.command()
-    return {"type": "message", "label": label[:20], "text": text}
+    return fk.say(label, query if isinstance(query, str) else query.command())
 
 
 def _tap(query: Query) -> dict:
     """整塊可以點的地方（日曆的格子、列表的一行）：不用 label，省一點 carousel 的 50 KB"""
-    return {"type": "message", "text": query.command()}
-
-
-def _open(label: str, uri: str) -> dict:
-    return {"type": "uri", "label": label[:20], "uri": uri}
+    return fk.tap(query.command())
 
 
 def _picker(label: str, query: Query, covered: tuple[date, ...], today: date) -> dict:
@@ -123,86 +105,17 @@ def _badge_slot(stars: int) -> dict:
     return _box("vertical", stars_text, width="34px", flex=0, justifyContent="center")
 
 
-def _pill(text: str, color: str, fill: str) -> dict:
-    return _box(
-        "vertical",
-        [_text(text, "xxs", color, weight="bold")],
-        flex=0,
-        backgroundColor=fill,
-        cornerRadius="10px",
-        paddingStart="8px",
-        paddingEnd="8px",
-        paddingTop="2px",
-        paddingBottom="2px",
-    )
-
-
-def _rule(margin: str = "lg") -> dict:
-    return {"type": "separator", "color": RULE, "margin": margin}
-
-
 def _tile(title: str, sub: str, action: dict, strong: bool = False) -> dict:
     """選單上的方塊按鈕：上面大字、下面小字"""
-    return _box(
-        "vertical",
-        [
-            _text(title, "sm", WHITE if strong else INK, weight="bold", align="center"),
-            _text(sub, "xxs", STAR_SOFT if strong else MUTED, align="center", margin="xs"),
-        ],
-        flex=1,
-        backgroundColor=STAR if strong else WHITE,
-        borderColor=STAR if strong else RULE,
-        borderWidth="1px",
-        cornerRadius="10px",
-        paddingTop="10px",
-        paddingBottom="10px",
-        action=action,
-    )
-
-
-def _grid(cells: list[dict], per_row: int, spacing: str = "sm", margin: str = "md") -> dict:
-    rows = []
-    for i in range(0, len(cells), per_row):
-        row = cells[i : i + per_row]
-        # 最後一排補空的，格子才不會被拉寬
-        row += [_box("vertical", [], flex=1) for _ in range(per_row - len(row))]
-        rows.append(_box("horizontal", row, spacing=spacing, margin=spacing if rows else None))
-    return _box("vertical", rows, margin=margin)
+    return fk.tile(title, sub, action, strong=strong, color=STAR, soft=STAR_SOFT)
 
 
 def _red_header(kicker: str, title: str, sub: str = "") -> dict:
-    contents = [
-        _text(kicker, "xxs", STAR_SOFT, weight="bold"),
-        _text(title, "xl", WHITE, weight="bold", wrap=True, margin="sm"),
-    ]
-    if sub:
-        contents.append(_text(sub, "sm", STAR_SOFT, wrap=True, margin="xs"))
-    return _box("vertical", contents, backgroundColor=STAR, paddingAll="18px", paddingBottom="16px")
+    return fk.header(kicker, title, sub, color=STAR, soft=STAR_SOFT)
 
 
 def _bubble(body: dict, header: dict | None = None, footer: dict | None = None) -> dict:
-    bubble = {"type": "bubble", "size": "mega", "body": body}
-    styles = {"body": {"backgroundColor": PAPER}}
-    if header:
-        bubble["header"] = header
-        styles["header"] = {"backgroundColor": header.get("backgroundColor", PAPER)}
-    if footer:
-        bubble["footer"] = footer
-        styles["footer"] = {"backgroundColor": PAPER, "separator": True, "separatorColor": RULE}
-    bubble["styles"] = styles
-    return bubble
-
-
-def _body(contents: list, **extra) -> dict:
-    return _box("vertical", contents, paddingAll="18px", **extra)
-
-
-def _footer(contents: list) -> dict:
-    return _box("vertical", contents, paddingAll="12px", paddingTop="10px")
-
-
-def _link_button(label: str, action: dict) -> dict:
-    return {"type": "button", "style": "link", "height": "sm", "color": TEXT, "action": {**action, "label": label}}
+    return fk.bubble(body, header, footer)
 
 
 def _site_footer(outcome: Outcome | None, label: str = "在網站上看完整空位") -> dict:
@@ -211,8 +124,7 @@ def _site_footer(outcome: Outcome | None, label: str = "在網站上看完整空
 
 
 def _flex(alt: str, contents: dict) -> dict:
-    alt = alt.replace("\n", " ").strip() or "米其林空位"
-    return {"type": "flex", "altText": alt[:400], "contents": contents}
+    return fk.flex(alt, contents, "米其林空位")
 
 
 # ---- 文字 ----

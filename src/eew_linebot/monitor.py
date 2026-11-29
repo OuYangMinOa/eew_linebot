@@ -10,8 +10,9 @@ from datetime import datetime
 from .config import Settings
 from .eew_client import EEWClient
 from .models import EEWData
-from .notifier import LineNotifier
-from .subscribers import SubscriberStore
+from .notifier import PushRouter
+from .quake.alert import TAIPEI, build_alert, sample_alert
+from .subscribers import Subscriber, SubscriberStore
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +40,7 @@ class AlertMonitor:
         self,
         settings: Settings,
         store: SubscriberStore,
-        notifier: LineNotifier,
+        notifier: PushRouter,
         client: EEWClient,
     ) -> None:
         self.settings = settings
@@ -127,40 +128,32 @@ class AlertMonitor:
         self._last_fj_magnitude = magnitude
 
     async def _broadcast(self, eew: EEWData, region: str) -> None:
-        text = eew.to_text()
-        targets = []
+        targets: list[Subscriber] = []
         for sub in self.store:
             if region not in sub.countries:
                 continue
             try:
                 if sub.wants_alert(eew, region):
-                    targets.append(sub.id)
+                    targets.append(sub)
             except Exception:
                 logger.exception("threshold check failed for %r", sub)
         if not targets:
             logger.info("[%s] no subscribers matched: %s", region, eew.hypocenter)
             return
         logger.info("[%s] pushing alert to %d subscribers", region, len(targets))
+        # 每個人的卡片不一樣：依所在縣市算預估震度和 S 波抵達時間
+        now = datetime.now(TAIPEI)
         results = await asyncio.gather(
-            *(self.notifier.push_text(to, text) for to in targets),
+            *(self.notifier.push_alert(sub.id, build_alert(eew, region, sub.pos, now=now)) for sub in targets),
             return_exceptions=True,
         )
-        for to, result in zip(targets, results):
+        for sub, result in zip(targets, results):
             if isinstance(result, Exception):
-                logger.error("push to %s failed: %s", to, result)
+                logger.error("push to %s failed: %s", sub.id, result)
 
     async def send_startup_test(self, to: str) -> None:
         """開機時發一筆測試警報給開發者，確認推播路徑正常。"""
-        eew = EEWData(
-            event_id="startup-test",
-            report_time=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            origin_time=datetime.now().strftime("%Y年%m月%d日 %H:%M:%S"),
-            hypocenter="臺灣東部海域（啟動測試）",
-            latitude=23.92,
-            longitude=121.59,
-            magnitude=5.6,
-            depth=40,
-            max_intensity="4弱",
-        )
-        status = await self.notifier.push_text(to, eew.to_text())
+        sub = self.store.get(to)
+        alert = sample_alert(sub.pos if sub else None, datetime.now(TAIPEI), mode="test")
+        status = await self.notifier.push_alert(to, alert)
         logger.info("startup test push to %s -> %d", to, status)

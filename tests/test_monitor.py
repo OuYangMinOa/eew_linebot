@@ -9,8 +9,8 @@ class FakeNotifier:
     def __init__(self):
         self.sent = []
 
-    async def push_text(self, to, text):
-        self.sent.append((to, text))
+    async def push_alert(self, to, alert):
+        self.sent.append((to, alert))
         return 200
 
 
@@ -101,3 +101,31 @@ def test_fj_suppressed_when_tw_already_reported(tmp_path):
     # 發震時間差超過 120 秒的福建地震 → 正常發
     asyncio.run(monitor._handle_fj(make_eew("f2", 5.6, "2026-01-01 00:10:00")))
     assert len(notifier.sent) == 2
+
+
+def test_each_subscriber_gets_own_place(tmp_path):
+    store = SubscriberStore(tmp_path / "subs.txt").load()
+    store.subscribe("near", "tw", "花蓮縣")
+    store.subscribe("taipei", "tw", "臺北市")
+    store.subscribe("all", "tw", "all")
+    notifier = FakeNotifier()
+    monitor = AlertMonitor(settings=None, store=store, notifier=notifier, client=None)
+
+    asyncio.run(monitor._handle(make_eew("e1", 6.4, max_intensity="5弱", depth=15), "tw"))
+    alerts = dict(notifier.sent)
+    assert alerts.keys() == {"near", "taipei", "all"}
+    assert alerts["near"].place.city == "花蓮縣"
+    assert alerts["taipei"].place.city == "臺北市"
+    assert alerts["near"].place.distance_km < alerts["taipei"].place.distance_km
+    # 全國的人沒有所在縣市
+    assert alerts["all"].place is None
+    assert {a.mode for a in alerts.values()} == {"live"}
+
+
+def test_startup_test_is_labelled(tmp_path):
+    monitor, notifier = make_monitor(tmp_path)
+    asyncio.run(monitor.send_startup_test("dev"))
+    ((to, alert),) = notifier.sent
+    assert to == "dev" and alert.mode == "test"
+    # 開發者沒有設定縣市時，用臺北市算
+    assert alert.place.city == "臺北市"

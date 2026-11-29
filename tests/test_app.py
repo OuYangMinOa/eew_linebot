@@ -107,7 +107,7 @@ def test_michelin_disabled_ignores_messages(tmp_path, monkeypatch):
     post_events(app, settings, text_message("米其林 今晚"))
     assert sent == []
     post_events(app, settings, text_message("help"))
-    assert "米其林" not in sent[0]["messages"][0]["text"]
+    assert "米其林" not in json.dumps(sent[0]["messages"][0], ensure_ascii=False)
 
 
 def test_help_mentions_michelin_when_enabled(tmp_path, monkeypatch, service):
@@ -116,5 +116,41 @@ def test_help_mentions_michelin_when_enabled(tmp_path, monkeypatch, service):
     sent = capture_replies(monkeypatch)
     post_events(app, settings, text_message("help"))
     message = sent[0]["messages"][0]
-    assert "米其林" in message["text"]
-    assert {"type": "message", "label": "米其林空位", "text": "米其林"} in [i["action"] for i in message["quickReply"]["items"]]
+    assert message["type"] == "flex"
+    # 選單上有米其林空位的方塊
+    assert '"label": "米其林空位", "text": "米其林"' in json.dumps(message, ensure_ascii=False)
+
+
+# ---- 地震速報 ----
+
+
+def test_quake_command_replies_flex(tmp_path, monkeypatch):
+    settings = make_settings(tmp_path)
+    store = SubscriberStore(settings.data_file).load()
+    app = create_app(settings, store)
+    sent = capture_replies(monkeypatch)
+    assert post_events(app, settings, text_message("地震 台灣 台北")).status_code == 200
+    (message,) = sent[0]["messages"]
+    assert message["type"] == "flex" and message["altText"] == "地震速報：訂閱好了（台灣・臺北市）"
+    assert message["quickReply"]["items"]
+    assert store.get("U123").pos == "臺北市"
+
+
+def test_quake_flex_rejected_falls_back_to_text(tmp_path, monkeypatch):
+    """LINE 擋下 Flex 時改回 altText 的純文字，使用者才不會沒反應"""
+    from linebot.v3.messaging import ApiException
+
+    settings = make_settings(tmp_path)
+    app = create_app(settings, SubscriberStore(settings.data_file).load())
+    sent = []
+
+    def reply(self, request, *args, **kwargs):
+        body = request.to_dict()
+        if body["messages"][0]["type"] == "flex":
+            raise ApiException(status=400, reason="Bad Request")
+        sent.append(body)
+
+    monkeypatch.setattr(MessagingApi, "reply_message_with_http_info", reply)
+    post_events(app, settings, text_message("地震"))
+    (message,) = sent[0]["messages"]
+    assert message["type"] == "text" and message["text"] == "地震速報：選要通知哪裡的地震"

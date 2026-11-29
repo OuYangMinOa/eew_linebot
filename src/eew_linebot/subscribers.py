@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 COUNTRY_NAMES = {"tw": "台灣", "jp": "日本", "sc": "四川", "fj": "福建"}
 COMMAND_PREFIXES = {"日本": "jp", "四川": "sc", "福建": "fj"}
 STATUS_KEYWORDS = {"查詢", "狀態", "訂閱", "我的訂閱"}
+SAMPLE_KEYWORDS = {"範例", "看範例", "測試", "試試"}
 
 
 def normalize_city(text: str | None) -> str | None:
@@ -35,7 +36,7 @@ def normalize_city(text: str | None) -> str | None:
 
 @dataclass(frozen=True)
 class Command:
-    # "subscribe" | "unsubscribe" | "status" | "tw_menu" | "tw_region" | "close"
+    # "subscribe" | "unsubscribe" | "status" | "tw_menu" | "tw_region" | "close" | "sample"
     action: str
     country: str | None = None
     pos: str | None = None
@@ -59,10 +60,13 @@ def parse_command(command: str) -> Command | None:
     - 選單：「台灣」（選區域）、「台灣 北部」（選縣市）、「關閉」（收起按鈕）
     - 查詢：「查詢」、「狀態」、「我的訂閱」
     - 取消：「取消 日本」（只打「取消」會列出可取消的訂閱）
+    - 範例：「範例」（看一則速報長什麼樣子）
     """
     command = command.strip()
     if command == "關閉":
         return Command("close")
+    if command in SAMPLE_KEYWORDS:
+        return Command("sample")
     if command in STATUS_KEYWORDS:
         return Command("status")
     if command.startswith("取消"):
@@ -88,6 +92,14 @@ def parse_command(command: str) -> Command | None:
     if city is not None:
         return Command("subscribe", "tw", city)
     return None
+
+
+@dataclass(frozen=True)
+class Change:
+    """訂閱的結果：new 新訂閱、moved 改了台灣的所在地（old_pos 是原本的）、same 本來就訂閱了"""
+
+    kind: str
+    old_pos: str | None = None
 
 
 class Subscriber:
@@ -123,34 +135,25 @@ class Subscriber:
                 lines.append(COUNTRY_NAMES[country])
         return lines
 
-    def subscribe(self, country: str, pos: str | None = None) -> str:
-        """新增或更新訂閱，回傳給使用者的回覆文字。"""
+    def subscribe(self, country: str, pos: str | None = None) -> Change:
+        """新增或更新訂閱"""
         if country not in self.countries:
             self.countries.append(country)
             if country == "tw":
                 self.pos = pos
-            return (
-                f"好的！發生地震時，我會提醒您 🔔\n"
-                f"目前訂閱：\n{self._status_block()}\n"
-                "(此預警並非百分百精準)"
-            )
+            return Change("new")
         if country == "tw" and pos != self.pos:
-            old_label = self.pos_label()
+            old = self.pos
             self.pos = pos
-            return f"好的，已更改你在台灣的所在地：\n{old_label} -> {self.pos_label()}"
-        return (
-            f"已經在監測 {COUNTRY_NAMES[country]} 了！\n"
-            f"取消請輸入「地震 取消 {COUNTRY_NAMES[country]}」"
-        )
+            return Change("moved", old)
+        return Change("same")
 
-    def unsubscribe(self, country: str) -> str:
+    def unsubscribe(self, country: str) -> bool:
+        """有訂閱才取消得掉（回傳 True）"""
         if country not in self.countries:
-            return f"你沒有訂閱 {COUNTRY_NAMES[country]} 喔"
+            return False
         self.countries.remove(country)
-        return f"好的，將不再監測 {COUNTRY_NAMES[country]}"
-
-    def _status_block(self) -> str:
-        return "\n".join(f"・{line}" for line in self.status_lines())
+        return True
 
     def wants_alert(self, eew: EEWData, region: str) -> bool:
         """依地區與訂閱者所在地判斷這筆警報是否要推播。"""
@@ -205,21 +208,21 @@ class SubscriberStore:
     def get(self, source_id: str) -> Subscriber | None:
         return self._subs.get(source_id)
 
-    def subscribe(self, source_id: str, country: str, pos: str | None = None) -> str:
+    def subscribe(self, source_id: str, country: str, pos: str | None = None) -> Change:
         sub = self._subs.setdefault(source_id, Subscriber(source_id))
-        notify = sub.subscribe(country, pos)
+        change = sub.subscribe(country, pos)
         self.save()
-        return notify
+        return change
 
-    def unsubscribe(self, source_id: str, country: str) -> str:
+    def unsubscribe(self, source_id: str, country: str) -> bool:
         sub = self._subs.get(source_id)
         if sub is None:
-            return f"你沒有訂閱 {COUNTRY_NAMES[country]} 喔"
-        notify = sub.unsubscribe(country)
+            return False
+        removed = sub.unsubscribe(country)
         if not sub.countries:
             del self._subs[source_id]
         self.save()
-        return notify
+        return removed
 
     def __iter__(self):
         # 回傳快照，webhook 執行緒寫入時 monitor 端仍可安全迭代

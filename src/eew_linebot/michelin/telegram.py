@@ -6,24 +6,19 @@ Telegram 沒有 Flex，改成排版過的文字；換條件的按鈕直接編輯
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import date, timedelta
 from html import escape
 
+from ..tgkit import MAX_CALLBACK_BYTES, TgMessage
 from .models import DaySlots, Notice, Outcome, Venue
 from .query import WEEKDAY_NAMES, Query, day_label, md, next_weekend, weekend
 from .service import SITE, View, broaden, conditions_text, detail_query, refinements, single_day, updated_text
 
+__all__ = ["NOOP", "TgMessage", "render"]
+
 NOOP = "mich:noop"
-MAX_CALLBACK_BYTES = 64
 MAX_VENUES = 10
 DETAIL_DAYS = 14
-
-
-@dataclass(frozen=True)
-class TgMessage:
-    text: str
-    keyboard: list[list[dict]]
 
 
 def _button(label: str, query: Query | str) -> dict | None:

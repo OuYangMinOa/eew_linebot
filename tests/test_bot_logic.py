@@ -1,5 +1,20 @@
-from eew_linebot.bot_logic import CLOSE_BUTTON, HELP_TEXT, handle_text
+from datetime import datetime
+
+from eew_linebot.bot_logic import handle_text
+from eew_linebot.quake.alert import TAIPEI
+from eew_linebot.quake.screens import (
+    CityPicker,
+    Closed,
+    Home,
+    Sample,
+    Status,
+    Subscribed,
+    Subscription,
+    Unsubscribed,
+)
 from eew_linebot.subscribers import SubscriberStore
+
+NOW = datetime(2026, 11, 29, 14, 3, tzinfo=TAIPEI)
 
 
 def make_store(tmp_path) -> SubscriberStore:
@@ -9,45 +24,61 @@ def make_store(tmp_path) -> SubscriberStore:
 def test_irrelevant_message_ignored(tmp_path):
     store = make_store(tmp_path)
     assert handle_text(store, "u1", "早安") is None
+    # 米其林的指令由 michelin 套件處理
+    assert handle_text(store, "u1", "米其林") is None
 
 
-def test_help(tmp_path):
+def test_help_and_menu(tmp_path):
     store = make_store(tmp_path)
-    reply = handle_text(store, "u1", "help")
-    assert reply.text == HELP_TEXT
-    assert reply.buttons[-1] == CLOSE_BUTTON
+    for text in ("help", "小俠", "地震", " 地震 "):
+        assert handle_text(store, "u1", text) == Home(None)
+    assert handle_text(store, "u1", "help", michelin=True) == Home(None, michelin=True)
 
 
-def test_menu_flow_subscribes(tmp_path):
+def test_unknown_command_shows_menu_with_notice(tmp_path):
     store = make_store(tmp_path)
+    assert handle_text(store, "u1", "地震 胡言亂語") == Home(None, unknown="胡言亂語")
 
-    reply = handle_text(store, "u1", "地震 台灣")
-    assert "區域" in reply.text
-    assert ("北部", "地震 台灣 北部") in reply.buttons
 
-    reply = handle_text(store, "u1", "地震 台灣 北部")
-    assert ("臺北市", "地震 台灣 臺北市") in reply.buttons
+def test_city_flow(tmp_path):
+    store = make_store(tmp_path)
+    assert handle_text(store, "u1", "地震 台灣") == CityPicker(None)
+    # 舊的兩段式選單（先選區域）也是直接選縣市
+    assert handle_text(store, "u1", "地震 台灣 北部") == CityPicker(None)
 
-    reply = handle_text(store, "u1", "地震 台灣 臺北市")
-    assert "發生地震時" in reply.text
+    assert handle_text(store, "u1", "地震 台灣 臺北市") == Subscribed(Subscription(("tw",), "臺北市"), "tw", "new")
     assert store.get("u1").pos == "臺北市"
 
-
-def test_close(tmp_path):
-    store = make_store(tmp_path)
-    reply = handle_text(store, "u1", "地震 關閉")
-    assert reply.text == "👌"
-    assert reply.buttons is None
+    moved = handle_text(store, "u1", "地震 台灣 高雄")
+    assert moved == Subscribed(Subscription(("tw",), "高雄市"), "tw", "moved", "臺北市")
+    assert handle_text(store, "u1", "地震 台灣 高雄").change == "same"
+    # 選縣市的畫面知道目前在哪個縣市
+    assert handle_text(store, "u1", "地震 台灣").sub.pos == "高雄市"
 
 
 def test_status_and_cancel(tmp_path):
     store = make_store(tmp_path)
+    assert handle_text(store, "u1", "地震 查詢") == Status(None)
     handle_text(store, "u1", "地震 日本")
 
-    reply = handle_text(store, "u1", "地震 查詢")
-    assert "日本" in reply.text
-    assert ("取消日本", "地震 取消 日本") in reply.buttons
+    assert handle_text(store, "u1", "地震 查詢") == Status(Subscription(("jp",), None))
+    assert handle_text(store, "u1", "地震 取消") == Status(Subscription(("jp",), None), choosing=True)
 
-    reply = handle_text(store, "u1", "地震 取消 日本")
-    assert "不再監測" in reply.text
+    assert handle_text(store, "u1", "地震 取消 日本") == Unsubscribed(None, "jp", True)
     assert store.get("u1") is None
+    assert handle_text(store, "u1", "地震 取消 日本") == Unsubscribed(None, "jp", False)
+
+
+def test_sample_uses_own_city(tmp_path):
+    store = make_store(tmp_path)
+    screen = handle_text(store, "u1", "地震 範例", now=NOW)
+    assert isinstance(screen, Sample) and screen.alert.mode == "sample"
+    # 沒設定縣市的人用臺北市
+    assert screen.alert.place.city == "臺北市"
+
+    handle_text(store, "u1", "地震 台灣 花蓮")
+    assert handle_text(store, "u1", "地震 範例", now=NOW).alert.place.city == "花蓮縣"
+
+
+def test_close(tmp_path):
+    assert handle_text(make_store(tmp_path), "u1", "地震 關閉") == Closed()

@@ -1,5 +1,6 @@
 from eew_linebot.models import EEWData
 from eew_linebot.subscribers import (
+    Change,
     Command,
     Subscriber,
     SubscriberStore,
@@ -52,6 +53,7 @@ def test_parse_command_menus():
     assert parse_command("台灣 北部") == Command("tw_region", pos="北部")
     assert parse_command("東部") == Command("tw_region", pos="東部")
     assert parse_command("關閉") == Command("close")
+    assert parse_command("範例") == Command("sample")
 
 
 def test_parse_command_status_and_cancel():
@@ -80,25 +82,26 @@ def test_subscriber_serialization_roundtrip():
 
 def test_subscribe_and_unsubscribe():
     sub = Subscriber("u1")
-    assert "發生地震時" in sub.subscribe("tw", "臺北市")
+    assert sub.subscribe("tw", "臺北市") == Change("new")
     assert sub.countries == ["tw"] and sub.pos == "臺北市"
 
     # 改地點
-    assert "所在地" in sub.subscribe("tw", "高雄市")
+    assert sub.subscribe("tw", "高雄市") == Change("moved", "臺北市")
     assert sub.pos == "高雄市"
 
     # 加日本不影響台灣所在地
-    sub.subscribe("jp")
+    assert sub.subscribe("jp") == Change("new")
     assert sub.pos == "高雄市"
     assert sub.countries == ["tw", "jp"]
 
     # 重複訂閱不再是取消，只提示已訂閱
-    assert "已經在監測" in sub.subscribe("jp")
+    assert sub.subscribe("jp") == Change("same")
+    assert sub.subscribe("tw", "高雄市") == Change("same")
     assert sub.countries == ["tw", "jp"]
 
-    assert "不再監測" in sub.unsubscribe("jp")
+    assert sub.unsubscribe("jp") is True
     assert sub.countries == ["tw"]
-    assert "沒有訂閱" in sub.unsubscribe("jp")
+    assert sub.unsubscribe("jp") is False
 
     assert sub.status_lines() == ["台灣 - 高雄市"]
 
@@ -119,7 +122,7 @@ def test_store_roundtrip(tmp_path):
     # 取消最後一個訂閱後會從檔案移除
     reloaded.unsubscribe("u2", "jp")
     assert len(SubscriberStore(path).load()) == 1
-    assert "沒有訂閱" in reloaded.unsubscribe("u9", "jp")
+    assert reloaded.unsubscribe("u9", "jp") is False
 
 
 def test_regions_consistent_with_city_coords():
@@ -127,9 +130,6 @@ def test_regions_consistent_with_city_coords():
 
     region_cities = [city for cities in REGIONS.values() for city in cities]
     assert sorted(region_cities) == sorted(CITY_COORDS)  # 不重複、不遺漏
-    # LINE Quick Reply 上限 13 顆：最大的區 + 關閉鈕不能超過
-    assert max(len(cities) for cities in REGIONS.values()) + 1 <= 13
-    assert len(REGIONS) + 2 <= 13  # 區域選單：全國 + 各區 + 關閉
 
 
 def test_wants_alert_tw():
