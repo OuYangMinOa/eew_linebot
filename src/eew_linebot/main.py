@@ -1,10 +1,12 @@
-"""程式進入點：啟動 ngrok（選用）、EEW 監聽任務與 web server。"""
+"""程式進入點：啟動 EEW 監聽任務與 web server。
+
+LINE 的 webhook 由 ouyang.app 的 Traefik 收下來再轉到這裡（https://ouyang.app/linebot/callback → :9031/callback）。
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import os
 
 from hypercorn.asyncio import serve
 from hypercorn.config import Config as HypercornConfig
@@ -28,13 +30,6 @@ def main() -> None:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     settings = Settings.from_env()
-
-    if os.environ.get("NGROK_AUTHTOKEN"):
-        import ngrok
-
-        listener = ngrok.forward(settings.port, authtoken_from_env=True)
-        logger.info("ngrok url: %s", listener.url())
-
     asyncio.run(run(settings))
 
 
