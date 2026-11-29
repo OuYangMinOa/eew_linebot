@@ -4,6 +4,7 @@
 按鈕渲染成 Inline Keyboard，點按觸發 callback：
 - 選單導覽直接編輯原訊息（聊天室不會被選單洗版）
 - 「關閉」把原訊息的鍵盤移除
+- 米其林空位（michelin 套件）是 HTML 文字＋按鈕，換條件一樣編輯原訊息
 """
 
 from __future__ import annotations
@@ -14,6 +15,8 @@ import logging
 import aiohttp
 
 from .bot_logic import CLOSE_TEXT, Button, handle_text
+from .michelin import MichelinService
+from .michelin import telegram as michelin_tg
 from .subscribers import SubscriberStore
 
 logger = logging.getLogger(__name__)
@@ -36,9 +39,12 @@ def keyboard(buttons: list[Button]) -> dict:
 
 
 class TelegramBot:
-    def __init__(self, token: str, store: SubscriberStore) -> None:
+    def __init__(
+        self, token: str, store: SubscriberStore, michelin: MichelinService | None = None
+    ) -> None:
         self._base = f"https://api.telegram.org/bot{token}"
         self.store = store
+        self.michelin = michelin
         self._session: aiohttp.ClientSession | None = None
         self._offset = 0
 
@@ -62,6 +68,27 @@ class TelegramBot:
             params["reply_markup"] = keyboard(buttons)
         result = await self._api("sendMessage", **params)
         return 200 if result is not None else 0
+
+    async def _michelin(self, text: str) -> michelin_tg.TgMessage | None:
+        """米其林的指令：查 ouyang.app（同步的，丟到執行緒）再排成 HTML；不是的話回傳 None"""
+        if self.michelin is None:
+            return None
+        view = await asyncio.to_thread(self.michelin.handle, text)
+        if view is None:
+            return None
+        logger.info("telegram michelin %s: %s", view.kind, text)
+        return michelin_tg.render(view)
+
+    @staticmethod
+    def _html_params(message: michelin_tg.TgMessage) -> dict:
+        params: dict = {
+            "text": message.text,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True},
+        }
+        if message.keyboard:
+            params["reply_markup"] = {"inline_keyboard": message.keyboard}
+        return params
 
     async def poll(self) -> None:
         logger.info("telegram long polling started")
@@ -102,7 +129,12 @@ class TelegramBot:
             text = "help"
         chat_id = message["chat"]["id"]
         logger.info("telegram message from %s: %s", chat_id, text)
-        result = handle_text(self.store, f"{SUBSCRIBER_PREFIX}{chat_id}", text)
+        if (michelin := await self._michelin(text)) is not None:
+            await self._api("sendMessage", chat_id=chat_id, **self._html_params(michelin))
+            return
+        result = handle_text(
+            self.store, f"{SUBSCRIBER_PREFIX}{chat_id}", text, michelin=self.michelin is not None
+        )
         if result is not None:
             await self.send_text(chat_id, result.text, result.buttons)
 
@@ -110,7 +142,7 @@ class TelegramBot:
         await self._api("answerCallbackQuery", callback_query_id=query["id"])
         message = query.get("message")
         data = query.get("data", "")
-        if message is None:
+        if message is None or data == michelin_tg.NOOP:
             return
         chat_id = message["chat"]["id"]
         message_id = message["message_id"]
@@ -121,7 +153,16 @@ class TelegramBot:
             )
             return
 
-        result = handle_text(self.store, f"{SUBSCRIBER_PREFIX}{chat_id}", data)
+        if (michelin := await self._michelin(data)) is not None:
+            params = self._html_params(michelin)
+            edited = await self._api("editMessageText", chat_id=chat_id, message_id=message_id, **params)
+            if edited is None:
+                await self._api("sendMessage", chat_id=chat_id, **params)
+            return
+
+        result = handle_text(
+            self.store, f"{SUBSCRIBER_PREFIX}{chat_id}", data, michelin=self.michelin is not None
+        )
         if result is None:
             return
         params: dict = {"chat_id": chat_id, "message_id": message_id, "text": result.text}

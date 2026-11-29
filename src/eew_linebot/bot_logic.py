@@ -24,6 +24,14 @@ HELP_TEXT = (
     "各國發布警報的標準不一致，推薦台灣與福建。\n"
     "(此預警並非百分百精準)"
 )
+MICHELIN_HELP = (
+    "\n\n🍽 米其林星級餐廳空位\n"
+    "・米其林 — 開啟查詢選單\n"
+    "・米其林 明天 晚餐 4位 — 日期、時段、人數隨意組合\n"
+    "・米其林 頤宮 — 看一家店近兩週\n"
+    "・米其林 說明 — 更多範例"
+)
+MICHELIN_BUTTON = ("米其林空位", "米其林")
 
 # (label, 點下去送出的指令文字)
 Button = tuple[str, str]
@@ -74,17 +82,27 @@ def status_text(sub: Subscriber | None) -> str:
     return f"你目前訂閱：\n{lines}\n\n取消請輸入「地震 取消 日本」這樣的格式，或點下面的按鈕。"
 
 
-def handle_text(store: SubscriberStore, source_id: str, text: str) -> Reply | None:
-    """處理一則使用者訊息；與本 bot 無關的訊息回傳 None（不回覆）。"""
+def help_reply(michelin: bool = False) -> Reply:
+    """說明；有開米其林空位查詢的話一起介紹"""
+    if michelin:
+        return Reply(HELP_TEXT + MICHELIN_HELP, _with_close([*DEFAULT_BUTTONS, MICHELIN_BUTTON]))
+    return Reply(HELP_TEXT, _with_close(DEFAULT_BUTTONS))
+
+
+def handle_text(store: SubscriberStore, source_id: str, text: str, *, michelin: bool = False) -> Reply | None:
+    """處理一則使用者訊息；與本 bot 無關的訊息回傳 None（不回覆）。
+
+    米其林的指令由 michelin 套件處理，這裡只在說明裡介紹（michelin 是有沒有開這個功能）。
+    """
     msg = text.strip().lower()
     if msg in HELP_KEYWORDS:
-        return Reply(HELP_TEXT, _with_close(DEFAULT_BUTTONS))
+        return help_reply(michelin)
     if not msg.startswith("地震"):
         return None
 
     command = msg[2:].strip()
     if not command:
-        return Reply(HELP_TEXT, _with_close(DEFAULT_BUTTONS))
+        return help_reply(michelin)
 
     cmd = parse_command(command)
     sub = store.get(source_id)

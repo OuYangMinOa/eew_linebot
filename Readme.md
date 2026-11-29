@@ -1,7 +1,7 @@
 # EEW LINE Bot
 
 LINE + Telegram 地震速報 bot：監聽 [wolfx](https://wolfx.jp) 的 EEW WebSocket（台灣 / 日本 / 福建 / 四川），
-依訂閱者所在縣市與震度門檻過濾後推播警報。
+依訂閱者所在縣市與震度門檻過濾後推播警報。也能查台灣米其林星級餐廳的訂位空位（見[米其林空位](#米其林空位)）。
 
 Telegram 為選用功能：`.env` 有設 `TELEGRAM_BOT_TOKEN` 就會啟動（long polling，不需公開網址），
 沒設就只跑 LINE。兩邊指令、選單按鈕、訂閱資料完全共用。
@@ -43,6 +43,31 @@ Telegram 為選用功能：`.env` 有設 `TELEGRAM_BOT_TOKEN` 就會啟動（lon
 注意：Telegram bot 預設開啟 privacy mode，在「群組」裡收不到一般文字訊息，
 要用文字指令請到 @BotFather 的 `/setprivacy` 關閉；按鈕點擊不受此限制。
 
+## 米其林空位
+
+查台灣米其林星級餐廳近兩週還能訂的時段，資料是 [ouyang.app](https://ouyang.app/michelin/availability) 的「星級餐廳空位」：
+家裡電腦上的爬蟲每 3 小時看一次 inline、TableCheck、SevenRooms 的公開訂位頁，人數查 2、4、6 位。
+bot 透過 ouyang.app 的 MCP 伺服器（`POST /mcp` 的 `michelin_availability` 工具）查，篩選和排序都在網站那邊，
+所以跟網站、AI 助手看到的一樣。只能查，不能訂位。
+
+- `米其林` — 選單：今晚、明天午餐／晚餐、這週末、下週末、選日期（LINE 的日期選擇器）
+- `米其林 明天 晚餐 4位 台北` — 條件順序隨意、可以不打空格：
+  日期（今天、明晚、週六、下週末、12/5、12/5-12/7、5號）、時段（午餐、晚餐、早餐、7點左右、18:00-20:00、8點以後）、
+  人數（4位、兩人）、地區（台北、台中、大安區）、星等（三星）
+- `米其林 頤宮` — 一家店近兩週的日曆（點有位的那天看每個時段），店名可以只打一部分
+- `米其林 說明` — 範例
+
+LINE 回的是 Flex Message：查一段時間是一組可以左右滑的卡片（第一張是總覽，接著每家一張：星等、時段、去訂位、地圖、打電話），
+下面的 Quick Reply 可以換日期、時段、人數、地區。Telegram 是排版過的文字加按鈕，換條件會直接改同一則訊息。
+配色跟 ouyang.app 的米其林頁一樣。
+
+設定：到 [ouyang.app/mcp](https://ouyang.app/mcp) 建一把金鑰，放在 `.env` 的 `OUYANG_MCP_KEY`；沒設就不開這個功能
+（說明裡也不會出現）。部署時也可以把金鑰設成 repo 的 GitHub secret `OUYANG_MCP_KEY`，deploy 會寫進伺服器的 `.env`。
+一把金鑰一分鐘最多查 30 次，同樣的條件 2 分鐘內再問會用上次的結果。
+
+程式在 `src/eew_linebot/michelin/`：`query.py`（指令 ⇄ 條件）、`client.py`（呼叫 MCP）、`models.py`（整理結果）、
+`service.py`（指令 → 要畫的畫面）、`flex.py`（LINE）、`telegram.py`（Telegram）。
+
 ## 開發
 
 ```shell
@@ -50,3 +75,5 @@ uv run pytest
 ```
 
 訂閱資料存在 `data/eew_listv3.txt`（每行 `id_縣市_國家...`，與舊版格式相容）。
+
+米其林的測試用 `tests/fixtures/michelin_tool_results.json`（ouyang.app 真的回過的工具結果），不會連網。

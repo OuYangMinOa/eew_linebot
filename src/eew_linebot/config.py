@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 DEFAULT_PORT = 9031
 DEFAULT_REGIONS = "tw,jp,fj"
 DEFAULT_WS_RELAY = "ws://localhost:8080/relay"
+DEFAULT_MCP_URL = "https://ouyang.app/mcp"
 
 # wolfx 各地區 EEW WebSocket 來源
 WS_SOURCES = {
@@ -32,6 +33,9 @@ class Settings:
     data_file: Path
     # 有給 token 才會啟動 Telegram bot
     telegram_bot_token: str | None = None
+    # ouyang.app 的 MCP 金鑰（在 ouyang.app/mcp 建立）；有給才會開米其林空位查詢
+    ouyang_mcp_key: str | None = None
+    ouyang_mcp_url: str = DEFAULT_MCP_URL
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -53,6 +57,8 @@ class Settings:
             regions=regions,
             data_file=Path(os.environ.get("EEW_DATA_FILE", "data/eew_listv3.txt")),
             telegram_bot_token=os.environ.get("TELEGRAM_BOT_TOKEN") or None,
+            ouyang_mcp_key=os.environ.get("OUYANG_MCP_KEY", "").strip() or None,
+            ouyang_mcp_url=os.environ.get("OUYANG_MCP_URL", "").strip() or DEFAULT_MCP_URL,
         )
 
     def ws_url(self, region: str) -> str:

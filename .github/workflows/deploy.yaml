@@ -21,14 +21,24 @@ jobs:
     steps:
       - name: Deploy to server
         uses: appleboy/ssh-action@v1
+        env:
+          OUYANG_MCP_KEY: ${{ secrets.OUYANG_MCP_KEY }}
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
           key: ${{ secrets.SSH_PRIVATE_KEY }}
+          envs: OUYANG_MCP_KEY
           script: |
             set -e
             cd /home/ubuntu/eewlinebot
             git pull --ff-only origin main
+            # 米其林空位的金鑰：有設 GitHub secret 就寫進 .env（換掉舊的那行），沒設就不動 .env
+            if [ -n "$OUYANG_MCP_KEY" ]; then
+              touch .env
+              { grep -v '^OUYANG_MCP_KEY=' .env || true; printf 'OUYANG_MCP_KEY=%s\n' "$OUYANG_MCP_KEY"; } > .env.new
+              cat .env.new > .env
+              rm .env.new
+            fi
             /home/ubuntu/.local/bin/uv sync --frozen --no-dev
             sudo systemctl restart eew-linebot.service
             sleep 5
