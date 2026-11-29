@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 eew-linebot = "eew_linebot.main:main"
+eew-linebot-richmenu = "eew_linebot.richmenu.sync:main"
 
 [dependency-groups]
 dev = [

@@ -213,3 +213,53 @@ def test_help_mentions_michelin_only_when_enabled(tmp_path, service):
     bot = make_michelin_bot(tmp_path, service)
     asyncio.run(bot._handle_update({"update_id": 1, "message": {"chat": {"id": 1}, "text": "help"}}))
     assert "米其林" in bot.calls[-1][1]["text"]
+
+
+# ---- 輸入框旁邊的「選單」按鈕（跟 LINE 的圖文選單同一組） ----
+
+import re  # noqa: E402
+
+import pytest  # noqa: E402
+
+from eew_linebot.telegram import from_slash  # noqa: E402
+
+
+def test_menu_button_lists_michelin_only_when_enabled(tmp_path, service):
+    plain = make_bot(tmp_path)
+    asyncio.run(plain.setup_menu())
+    method, params = plain.calls[-1]
+    assert method == "setMyCommands"
+    assert [c["command"] for c in params["commands"]] == ["start", "status"]
+
+    bot = make_michelin_bot(tmp_path, service)
+    asyncio.run(bot.setup_menu())
+    commands = bot.calls[-1][1]["commands"]
+    assert [c["command"] for c in commands] == ["start", "status", "michelin", "tonight", "weekend"]
+    for command in commands:
+        assert re.fullmatch(r"[a-z0-9_]{1,32}", command["command"])
+        assert 1 <= len(command["description"]) <= 256
+
+
+@pytest.mark.parametrize(
+    "text, expected",
+    [
+        ("/start", "help"),
+        ("/start from-link", "help"),
+        ("/HELP", "help"),
+        ("/status@eew_bot", "地震 查詢"),
+        ("/weekend", "米其林 這週末"),
+        ("/nope", "/nope"),
+        ("/", "/"),
+        ("地震 台灣", "地震 台灣"),
+    ],
+)
+def test_from_slash(text, expected):
+    assert from_slash(text) == expected
+
+
+def test_menu_commands_answer(tmp_path, service):
+    bot = make_michelin_bot(tmp_path, service)
+    asyncio.run(bot._handle_update({"update_id": 1, "message": {"chat": {"id": 1}, "text": "/status"}}))
+    assert "<b>我的訂閱</b>" in bot.calls[-1][1]["text"]
+    asyncio.run(bot._handle_update({"update_id": 2, "message": {"chat": {"id": 1}, "text": "/tonight"}}))
+    assert "3 家有位" in bot.calls[-1][1]["text"]

@@ -4,6 +4,8 @@
 畫面都是 HTML 文字＋Inline Keyboard（地震在 quake.telegram、米其林在 michelin.telegram），點按觸發 callback：
 - 地震的設定畫面、米其林換條件都直接編輯原訊息（聊天室不會被選單洗版）
 - 舊版選單的「關閉」把原訊息的鍵盤移除
+
+輸入框旁邊的「選單」按鈕列的是 MENU 的指令，跟 LINE 的圖文選單（richmenu）同一組。
 """
 
 from __future__ import annotations
@@ -25,6 +27,33 @@ logger = logging.getLogger(__name__)
 SUBSCRIBER_PREFIX = "tg:"
 POLL_TIMEOUT_S = 50
 RETRY_DELAY_S = 3
+
+# 「選單」按鈕列出的指令：(指令, 說明, 等於打這段文字, 是不是米其林的)
+MENU = (
+    ("start", "地震速報：訂閱、選縣市", "help", False),
+    ("status", "我的訂閱：什麼時候會通知、取消", "地震 查詢", False),
+    ("michelin", "米其林空位：選日期、人數、地區", "米其林", True),
+    ("tonight", "今晚還有空位的星級餐廳", "米其林 今晚", True),
+    ("weekend", "這週末還有空位的星級餐廳", "米其林 這週末", True),
+)
+SLASH_COMMANDS = {"help": "help"} | {command: text for command, _, text, _ in MENU}
+
+
+def menu_commands(michelin: bool) -> list[dict]:
+    """setMyCommands 的 commands；沒開米其林就不列米其林的"""
+    return [
+        {"command": command, "description": description}
+        for command, description, _, is_michelin in MENU
+        if michelin or not is_michelin
+    ]
+
+
+def from_slash(text: str) -> str:
+    """/指令 → 對應的文字指令（群組裡會是 /status@bot名稱、/start 後面可能帶參數）；其他照原樣"""
+    words = text[1:].split(maxsplit=1)
+    if not text.startswith("/") or not words:
+        return text
+    return SLASH_COMMANDS.get(words[0].split("@", 1)[0].lower(), text)
 
 
 def html_params(message: TgMessage) -> dict:
@@ -85,7 +114,15 @@ class TelegramBot:
         )
         return quake_tg.render(screen) if screen is not None else None
 
+    async def setup_menu(self) -> None:
+        """輸入框旁邊「選單」按鈕裡的指令（每次啟動都設一次，米其林開關有變也會跟著換）"""
+        await self._api("setMyCommands", commands=menu_commands(self.michelin is not None))
+
     async def poll(self) -> None:
+        try:
+            await self.setup_menu()
+        except Exception as exc:
+            logger.warning("telegram setMyCommands failed: %s", exc)
         logger.info("telegram long polling started")
         while True:
             try:
@@ -120,8 +157,7 @@ class TelegramBot:
         text = message.get("text")
         if not text:
             return
-        if text.startswith(("/start", "/help")):
-            text = "help"
+        text = from_slash(text)
         chat_id = message["chat"]["id"]
         logger.info("telegram message from %s: %s", chat_id, text)
         reply = await self._michelin(text) or self._quake(chat_id, text)

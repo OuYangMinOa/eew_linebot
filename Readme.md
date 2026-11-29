@@ -50,6 +50,17 @@ Telegram 是 HTML 文字加 Inline Keyboard，點按鈕就能訂閱／查詢／�
 預估震度用 PGA 衰減式粗估。通知列上看到的是 altText，所以重點（規模、最大震度、你那裡的預估震度和抵達時間）都寫在 altText。
 LINE 擋下卡片時（格式有問題）會改送純文字，速報一定送得到。
 
+## 圖文選單
+
+LINE 聊天室最下面可以收合的選單（點「選單」打開／收起），六格：地震速報、我的訂閱、即時地圖（網站地震頁）、
+米其林空位、今晚有位、這週末。程式在 `src/eew_linebot/richmenu/`：`layout.py` 決定每格送什麼指令，
+圖是 `menu.html` 截出來的 `menu.png`（2500×1686，1 MB 以內）。改了 `menu.html` 要重截，例如
+`npx playwright screenshot --viewport-size "2500, 1686" --wait-for-timeout 3000 file:///<完整路徑>/menu.html menu.png`。
+
+deploy 會跑 `eew-linebot-richmenu` 把選單設成所有人的預設：選單名字帶著版面和圖的 hash，沒改就什麼都不動，
+改了就建新的、刪掉舊版。手動用：`--me` 只掛在 `DEVELOP` 帳號上先看、`--check` 只用 LINE 的 validate API 檢查、
+`--remove` 拿掉。Telegram 對應的是輸入框旁邊的「選單」按鈕（`/start`、`/status`、`/michelin`、`/tonight`、`/weekend`），啟動時設定。
+
 注意：Telegram bot 預設開啟 privacy mode，在「群組」裡收不到一般文字訊息，
 要用文字指令請到 @BotFather 的 `/setprivacy` 關閉；按鈕點擊不受此限制。
 
