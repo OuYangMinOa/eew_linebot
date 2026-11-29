@@ -19,7 +19,11 @@ Telegram 為選用功能：`.env` 有設 `TELEGRAM_BOT_TOKEN` 就會啟動（lon
 2. 設定憑證
 
     複製 `.env.example` 為 `.env`，填入 LINE channel 憑證（`CHANNEL_SECRET`、`CHANNEL_ACCESS_TOKEN`）。
-    有設定 `NGROK_AUTHTOKEN` 才會自動開 ngrok tunnel。
+
+    LINE 的 Webhook URL 是 `https://ouyang.app/linebot/callback`。bot 和網站在同一台主機，
+    網站（ouyang_web）的 Traefik 用 :443 的憑證收下來，再轉到 bot 的 `:9031/callback`
+    （設定在 ouyang_web 的 `deploy/traefik/compose.yaml`），所以主機的 9031 不用對外開。
+    LINE 規定 webhook 要 HTTPS，不能直接連 `http://IP:9031`。
 
 3. 執行
 
