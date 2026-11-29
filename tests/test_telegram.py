@@ -112,3 +112,66 @@ def test_push_router_telegram_disabled(tmp_path):
 
     router = PushRouter(FakeLine(), telegram=None)
     assert asyncio.run(router.push_text("tg:5678", "hi")) == 0
+
+
+# ---- 米其林空位 ----
+
+
+def make_michelin_bot(tmp_path, service) -> StubTelegramBot:
+    bot = make_bot(tmp_path)
+    bot.michelin = service
+    return bot
+
+
+def test_michelin_message_sends_html(tmp_path, service):
+    bot = make_michelin_bot(tmp_path, service)
+    update = {"update_id": 1, "message": {"chat": {"id": 7}, "text": "米其林 今晚"}}
+    asyncio.run(bot._handle_update(update))
+    method, params = bot.calls[-1]
+    assert method == "sendMessage" and params["chat_id"] == 7
+    assert params["parse_mode"] == "HTML"
+    assert params["link_preview_options"] == {"is_disabled": True}
+    assert "米香" in params["text"] and "3 家有位" in params["text"]
+    assert params["reply_markup"]["inline_keyboard"]
+
+
+def test_michelin_callback_edits_message(tmp_path, service):
+    bot = make_michelin_bot(tmp_path, service)
+    update = {
+        "update_id": 1,
+        "callback_query": {
+            "id": "cb1",
+            "data": "米其林 11/30 晚餐 4位",
+            "message": {"chat": {"id": 7}, "message_id": 42},
+        },
+    }
+    asyncio.run(bot._handle_update(update))
+    assert bot.methods() == ["answerCallbackQuery", "editMessageText"]
+    params = bot.calls[-1][1]
+    assert params["message_id"] == 42 and params["parse_mode"] == "HTML"
+    assert "明天 11/30（一）" in params["text"]
+
+
+def test_michelin_current_choice_does_nothing(tmp_path, service):
+    from eew_linebot.michelin.telegram import NOOP
+
+    bot = make_michelin_bot(tmp_path, service)
+    update = {
+        "update_id": 1,
+        "callback_query": {"id": "cb1", "data": NOOP, "message": {"chat": {"id": 7}, "message_id": 42}},
+    }
+    asyncio.run(bot._handle_update(update))
+    assert bot.methods() == ["answerCallbackQuery"]
+
+
+def test_help_mentions_michelin_only_when_enabled(tmp_path, service):
+    plain = make_bot(tmp_path)
+    asyncio.run(plain._handle_update({"update_id": 1, "message": {"chat": {"id": 1}, "text": "help"}}))
+    assert "米其林" not in plain.calls[-1][1]["text"]
+    # 沒開的時候「米其林」不回
+    asyncio.run(plain._handle_update({"update_id": 2, "message": {"chat": {"id": 1}, "text": "米其林"}}))
+    assert len(plain.calls) == 1
+
+    bot = make_michelin_bot(tmp_path, service)
+    asyncio.run(bot._handle_update({"update_id": 1, "message": {"chat": {"id": 1}, "text": "help"}}))
+    assert "米其林" in bot.calls[-1][1]["text"]

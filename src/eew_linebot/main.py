@@ -13,6 +13,7 @@ from hypercorn.middleware import AsyncioWSGIMiddleware
 from .app import create_app
 from .config import Settings
 from .eew_client import EEWClient
+from .michelin import MichelinClient, MichelinService
 from .monitor import AlertMonitor
 from .notifier import LineNotifier, PushRouter
 from .subscribers import SubscriberStore
@@ -41,16 +42,23 @@ async def run(settings: Settings) -> None:
     store = SubscriberStore(settings.data_file).load()
     line_notifier = LineNotifier(settings.channel_access_token)
 
+    michelin = None
+    if settings.ouyang_mcp_key:
+        michelin = MichelinService(MichelinClient(settings.ouyang_mcp_key, settings.ouyang_mcp_url))
+        logger.info("michelin availability enabled (%s)", settings.ouyang_mcp_url)
+    else:
+        logger.info("OUYANG_MCP_KEY not set, michelin availability disabled")
+
     telegram_bot = None
     if settings.telegram_bot_token:
-        telegram_bot = TelegramBot(settings.telegram_bot_token, store)
+        telegram_bot = TelegramBot(settings.telegram_bot_token, store, michelin)
         logger.info("telegram bot enabled")
     else:
         logger.info("TELEGRAM_BOT_TOKEN not set, telegram bot disabled")
 
     router = PushRouter(line_notifier, telegram_bot)
     monitor = AlertMonitor(settings, store, router, EEWClient(settings))
-    flask_app = create_app(settings, store)
+    flask_app = create_app(settings, store, michelin)
 
     tasks = [
         asyncio.create_task(monitor.watch(region), name=f"watch-{region}")
