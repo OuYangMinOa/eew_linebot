@@ -43,3 +43,5 @@ jobs:
             sudo systemctl restart eew-linebot.service
             sleep 5
             systemctl is-active eew-linebot.service
+            # LINE 的圖文選單：bot 換好新版才換選單（按鈕送的指令新版才看得懂）；版面和圖都沒改就什麼都不動
+            .venv/bin/eew-linebot-richmenu

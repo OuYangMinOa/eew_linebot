@@ -1,4 +1,4 @@
-"""LINE webhook（Flask app factory）：把 bot_logic 的回覆渲染成 Quick Reply，米其林空位渲染成 Flex Message。"""
+"""LINE webhook（Flask app factory）：地震速報的設定畫面（quake.flex）和米其林空位（michelin.flex）都回 Flex Message。"""
 
 from __future__ import annotations
 
@@ -11,19 +11,17 @@ from linebot.v3.messaging import (
     ApiClient,
     ApiException,
     Configuration,
-    MessageAction,
     MessagingApi,
-    QuickReply,
-    QuickReplyItem,
     ReplyMessageRequest,
     TextMessage,
 )
 from linebot.v3.webhooks import MessageEvent, PostbackEvent, TextMessageContent
 
-from .bot_logic import Button, handle_text
+from .bot_logic import handle_text
 from .config import Settings
 from .michelin import MichelinService
 from .michelin import flex as michelin_flex
+from .quake import flex as quake_flex
 from .subscribers import SubscriberStore
 
 logger = logging.getLogger(__name__)
@@ -39,15 +37,6 @@ def _source_id(event: MessageEvent | PostbackEvent) -> str:
     )
 
 
-def _quick_reply(buttons: list[Button]) -> QuickReply:
-    return QuickReply(
-        items=[
-            QuickReplyItem(action=MessageAction(label=label, text=text))
-            for label, text in buttons
-        ]
-    )
-
-
 def create_app(
     settings: Settings, store: SubscriberStore, michelin: MichelinService | None = None
 ) -> Flask:
@@ -59,18 +48,20 @@ def create_app(
         with ApiClient(configuration) as api_client:
             MessagingApi(api_client).reply_message_with_http_info(request_body)
 
-    def reply(reply_token: str, text: str, buttons: list[Button] | None = None) -> None:
-        send(
-            ReplyMessageRequest(
-                reply_token=reply_token,
-                messages=[
-                    TextMessage(
-                        text=text,
-                        quick_reply=_quick_reply(buttons) if buttons else None,
-                    )
-                ],
-            )
-        )
+    def reply_text(reply_token: str, text: str) -> None:
+        send(ReplyMessageRequest(reply_token=reply_token, messages=[TextMessage(text=text)]))
+
+    def reply_messages(reply_token: str, messages: list[dict], what: str) -> None:
+        """回 Flex；被 LINE 擋下來時記下原因，改回 altText 的純文字，使用者才不會沒反應"""
+        try:
+            send(ReplyMessageRequest.from_dict({"replyToken": reply_token, "messages": messages}))
+        except ApiException as exc:
+            logger.error("%s reply rejected (%s): %s", what, exc.status, exc.body)
+            fallback = messages[0].get("altText") or messages[0].get("text") or "出了點問題，等一下再試"
+            try:
+                reply_text(reply_token, fallback)
+            except ApiException:
+                logger.exception("%s fallback reply failed", what)
 
     def answer_michelin(reply_token: str, source_id: str, text: str) -> bool:
         """米其林的指令：查 ouyang.app、回 Flex Message。不是米其林的指令回傳 False"""
@@ -85,19 +76,23 @@ def create_app(
         except Exception:
             # 程式的問題：記下來，回一句話，不要讓使用者沒反應
             logger.exception("michelin failed for %s: %s", source_id, text)
-            reply(reply_token, "米其林空位查詢出了點問題，等一下再試 🙇")
+            reply_text(reply_token, "米其林空位查詢出了點問題，等一下再試 🙇")
             return True
-        try:
-            send(ReplyMessageRequest.from_dict({"replyToken": reply_token, "messages": messages}))
-        except ApiException as exc:
-            # Flex 的格式被 LINE 擋下來時記下原因，改回一句純文字，使用者才不會沒反應
-            logger.error("michelin reply rejected (%s): %s", exc.status, exc.body)
-            fallback = messages[0].get("altText", "米其林空位查詢失敗，等一下再試")
-            try:
-                reply(reply_token, fallback)
-            except ApiException:
-                logger.exception("michelin fallback reply failed")
+        reply_messages(reply_token, messages, "michelin")
         return True
+
+    def answer_quake(reply_token: str, source_id: str, text: str) -> None:
+        """地震速報的指令（訂閱、選縣市、看範例…）；與 bot 無關的訊息不回"""
+        try:
+            screen = handle_text(store, source_id, text, michelin=michelin is not None)
+            if screen is None:
+                return
+            messages = quake_flex.render(screen)
+        except Exception:
+            logger.exception("quake reply failed for %s: %s", source_id, text)
+            reply_text(reply_token, "出了點問題，等一下再試 🙇")
+            return
+        reply_messages(reply_token, messages, "quake")
 
     @app.get("/")
     def home():
@@ -121,9 +116,7 @@ def create_app(
         logger.info("message from %s: %s", source_id, text)
         if answer_michelin(event.reply_token, source_id, text):
             return
-        result = handle_text(store, source_id, text, michelin=michelin is not None)
-        if result is not None:
-            reply(event.reply_token, result.text, result.buttons)
+        answer_quake(event.reply_token, source_id, text)
 
     @handler.add(PostbackEvent)
     def handle_postback(event: PostbackEvent) -> None:

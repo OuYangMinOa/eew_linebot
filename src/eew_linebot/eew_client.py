@@ -41,6 +41,17 @@ class EEWClient:
                 logger.warning("[%s] connection closed: %s, reconnecting", region, exc)
                 await asyncio.sleep(RECONNECT_DELAY_S)
 
+    @staticmethod
+    def _report(data: dict) -> dict:
+        """第幾報（日本叫 Serial，其他叫 ReportNum）和日本才有的最終報／取消報／訓練報"""
+        serial = data.get("Serial", data.get("ReportNum"))
+        return {
+            "serial": serial if isinstance(serial, int) and not isinstance(serial, bool) else None,
+            "is_final": data.get("isFinal") is True,
+            "is_cancel": data.get("isCancel") is True,
+            "is_training": data.get("isTraining") is True,
+        }
+
     def _parse(self, data: dict, region: str) -> EEWData:
         # 注意：'Magunitude' 是 wolfx API 本身的拼字
         if region == "jp":
@@ -54,6 +65,7 @@ class EEWClient:
                 magnitude=data["Magunitude"],
                 depth=data["Depth"],
                 max_intensity=data["MaxIntensity"],
+                **self._report(data),
             )
         if region == "fj":
             return EEWData(
@@ -66,6 +78,7 @@ class EEWClient:
                 magnitude=data["Magunitude"],
                 depth=None,
                 max_intensity=None,
+                **self._report(data),
             )
         return EEWData(
             event_id=str(data["ID"]),
@@ -77,4 +90,5 @@ class EEWClient:
             magnitude=data["Magunitude"],
             depth=data["Depth"],
             max_intensity=data["MaxIntensity"],
+            **self._report(data),
         )

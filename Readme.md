@@ -33,16 +33,33 @@ Telegram 為選用功能：`.env` 有設 `TELEGRAM_BOT_TOKEN` 就會啟動（lon
 
 ## 使用方式（LINE / Telegram 對話）
 
-- `地震 台灣` — 開啟按鈕選單：先選 全國/北部/中部/南部/東部/離島，再選縣市
+- `地震` / `help` / `幫助` — 選單：目前的訂閱、各地區的按鈕、打字範例
+- `地震 台灣` — 選縣市：一次列出全部縣市（依北中南東、離島分組），目前的縣市會標出來
 - `地震 台灣 台北` — 訂閱台灣警報，所在地台北（縣市內近震必推，遠震依規模/震度過濾）
 - `地震 台灣 all` — 訂閱台灣全國警報
 - `地震 日本` / `地震 福建` / `地震 四川` — 訂閱其他地區
-- `地震 查詢` — 查看目前訂閱
+- `地震 查詢` — 我的訂閱：每個地區什麼時候會通知，可以直接取消、改縣市
 - `地震 取消 日本` — 取消訂閱
-- `help` / `幫助` — 顯示說明
+- `地震 範例` — 看一則速報長什麼樣子（標明是範例）
 
-回覆訊息都附按鈕（LINE 是 Quick Reply、Telegram 是 Inline Keyboard），
-點按鈕即可訂閱／查詢／取消，不用手打指令。Telegram 另支援 `/start`、`/help` 顯示說明。
+畫面跟米其林空位同一套樣式（`src/eew_linebot/flexkit.py`）：LINE 是 Flex Message 加 Quick Reply，
+Telegram 是 HTML 文字加 Inline Keyboard，點按鈕就能訂閱／查詢／取消，不用手打指令。Telegram 另支援 `/start`、`/help` 開選單。
+
+速報卡片的顏色跟 ouyang.app 地震頁一樣依最大震度分四級（3 以下、3、4、5 弱以上）。有設定縣市的人另外看到
+當地的預估震度和 S 波抵達時間，算法也跟網站一樣（`src/eew_linebot/quake/alert.py`）：距離算到震源，S 波每秒 3.5 km，
+預估震度用 PGA 衰減式粗估。通知列上看到的是 altText，所以重點（規模、最大震度、你那裡的預估震度和抵達時間）都寫在 altText。
+LINE 擋下卡片時（格式有問題）會改送純文字，速報一定送得到。
+
+## 圖文選單
+
+LINE 聊天室最下面可以收合的選單（點「選單」打開／收起），六格：地震速報、我的訂閱、即時地圖（網站地震頁）、
+米其林空位、今晚有位、這週末。程式在 `src/eew_linebot/richmenu/`：`layout.py` 決定每格送什麼指令，
+圖是 `menu.html` 截出來的 `menu.png`（2500×1686，1 MB 以內）。改了 `menu.html` 要重截，例如
+`npx playwright screenshot --viewport-size "2500, 1686" --wait-for-timeout 3000 file:///<完整路徑>/menu.html menu.png`。
+
+deploy 會跑 `eew-linebot-richmenu` 把選單設成所有人的預設：選單名字帶著版面和圖的 hash，沒改就什麼都不動，
+改了就建新的、刪掉舊版。手動用：`--me` 只掛在 `DEVELOP` 帳號上先看、`--check` 只用 LINE 的 validate API 檢查、
+`--remove` 拿掉。Telegram 對應的是輸入框旁邊的「選單」按鈕（`/start`、`/status`、`/michelin`、`/tonight`、`/weekend`），啟動時設定。
 
 注意：Telegram bot 預設開啟 privacy mode，在「群組」裡收不到一般文字訊息，
 要用文字指令請到 @BotFather 的 `/setprivacy` 關閉；按鈕點擊不受此限制。

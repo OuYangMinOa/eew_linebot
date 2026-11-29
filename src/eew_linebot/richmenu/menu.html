@@ -1,0 +1,123 @@
+<!doctype html>
+<!--
+  LINE 圖文選單的圖（大尺寸 2500×1686）。截成同一個資料夾的 menu.png，見 Readme 的「圖文選單」。
+  六格的順序（左到右、上到下）和文字要跟 layout.py 的 TILES 一樣：點哪裡送什麼指令是 layout.py 決定的，
+  每一格可以點的範圍是整張圖切成 3×2 的那一塊，所以卡片要留在自己那一塊裡（現在的間距是 36px）。
+  配色是 ouyang.app 的亮色，跟 bot 的 Flex 卡片同一套（flexkit.py、michelin/flex.py）。
+-->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>圖文選單</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700&display=block" rel="stylesheet">
+<style>
+  :root {
+    --ink: #1C1A17;
+    --text: #6B645A;
+    --canvas: #F4F0E8;
+    --rule: #E2DACB;
+    --white: #FFFFFF;
+    --ink-soft: #CFC7B9;
+    --star: #B91C1C;
+    --star-soft: #F9DADA;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 2500px; height: 1686px; overflow: hidden; }
+  body {
+    background: var(--canvas);
+    font-family: "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(2, 1fr);
+    gap: 36px;
+    padding: 36px;
+  }
+  .tile {
+    background: var(--white);
+    border: 5px solid var(--rule);
+    border-radius: 60px;
+    color: var(--ink);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .tile svg {
+    width: 210px;
+    height: 210px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    margin-bottom: 44px;
+  }
+  .tile svg .fill { fill: currentColor; stroke: none; }
+  .title { font-size: 124px; font-weight: 700; line-height: 1.15; letter-spacing: 0.03em; }
+  .sub { font-size: 78px; font-weight: 500; line-height: 1.3; color: var(--text); margin-top: 18px; }
+  .michelin svg { color: var(--star); }
+  .strong { border-color: transparent; color: var(--white); }
+  .strong svg { color: var(--white); }
+  .strong.quake { background: var(--ink); }
+  .strong.quake .sub { color: var(--ink-soft); }
+  .strong.michelin { background: var(--star); }
+  .strong.michelin .sub { color: var(--star-soft); }
+</style>
+</head>
+<body>
+  <!-- 上排：地震速報 -->
+  <div class="tile quake strong">
+    <svg viewBox="0 0 24 24"><path d="M2 12h4l2-4 2.5 9 3-14 2.5 11 1.5-2H22"/></svg>
+    <div class="title">地震速報</div>
+    <div class="sub">訂閱・選縣市</div>
+  </div>
+  <div class="tile quake">
+    <svg viewBox="0 0 24 24">
+      <path d="M12 4V2.6"/>
+      <path d="M6 10a6 6 0 0 1 12 0c0 4.5 1.5 6 2.5 7h-17c1-1 2.5-2.5 2.5-7z"/>
+      <path d="M10 20a2 2 0 0 0 4 0"/>
+    </svg>
+    <div class="title">我的訂閱</div>
+    <div class="sub">看設定、取消</div>
+  </div>
+  <div class="tile quake">
+    <svg viewBox="0 0 24 24">
+      <path d="M3 6.5l6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5z"/>
+      <path d="M9 4v13.5M15 6.5V20"/>
+      <circle class="fill" cx="12" cy="11.8" r="1.8"/>
+    </svg>
+    <div class="title">即時地圖</div>
+    <div class="sub">網站地震頁 ↗</div>
+  </div>
+  <!-- 下排：米其林空位 -->
+  <div class="tile michelin strong">
+    <svg viewBox="0 0 24 24">
+      <path class="fill" d="M12 2.8l2.75 5.6 6.15.9-4.45 4.33 1.05 6.12L12 16.85l-5.5 2.9 1.05-6.12L3.1 9.3l6.15-.9z"/>
+      <path d="M12 2.8l2.75 5.6 6.15.9-4.45 4.33 1.05 6.12L12 16.85l-5.5 2.9 1.05-6.12L3.1 9.3l6.15-.9z"/>
+    </svg>
+    <div class="title">米其林空位</div>
+    <div class="sub">星級餐廳訂位</div>
+  </div>
+  <div class="tile michelin">
+    <svg viewBox="0 0 24 24">
+      <path d="M20.5 13A8.5 8.5 0 1 1 11 3.5a7 7 0 0 0 9.5 9.5z"/>
+      <path d="M18 3v3.4M16.3 4.7h3.4"/>
+    </svg>
+    <div class="title">今晚有位</div>
+    <div class="sub">晚餐還能訂的店</div>
+  </div>
+  <div class="tile michelin">
+    <svg viewBox="0 0 24 24">
+      <rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>
+      <path d="M3.5 10h17M8 3v4M16 3v4"/>
+      <rect class="fill" x="12.4" y="13.6" width="3" height="3" rx="0.7"/>
+      <rect class="fill" x="16.1" y="13.6" width="3" height="3" rx="0.7"/>
+    </svg>
+    <div class="title">這週末</div>
+    <div class="sub">六日還能訂的店</div>
+  </div>
+</body>
+</html>
