@@ -7,7 +7,8 @@
 - 查某段時間：一則 carousel。第一張是總覽（幾家有位、最早幾點、前幾家），接著每家一張，最後一張列剩下的。
   carousel 裡每張卡片會被撐成一樣高，所以總覽只列幾家，不要比店家卡片高太多。
 - 查某一家：近兩週的日曆（點有位的那天看時段）＋每天的時段。
-- 每則訊息下面附 Quick Reply：換日期（含日期選擇器）、時段、人數、地區。
+- 每則訊息下面附 Quick Reply：換日期（含日期選擇器）、時段、人數、預算、地區。
+- 店家卡片寫每人大約多少（網站從店家菜單整理的套餐價）；有給預算時只列那一餐價位在範圍裡的時段。
 - LINE 的限制：carousel 最多 12 張、JSON 最多 50 KB；altText 400 字；Quick Reply 13 個；按鈕文字 20 字。
 """
 
@@ -30,7 +31,17 @@ from ..flexkit import span as _span
 from ..flexkit import text as _text
 from .models import DaySlots, Notice, Outcome, Venue
 from .query import MEALS, WEEKDAY_NAMES, Query, day_label, md, next_weekend, weekend
-from .service import SITE, View, broaden, conditions_text, detail_query, refinements, single_day, updated_text
+from .service import (
+    SITE,
+    View,
+    broaden,
+    budget_text,
+    conditions_text,
+    detail_query,
+    refinements,
+    single_day,
+    updated_text,
+)
 
 # 米其林自己的顏色（共用的紙色、墨色在 flexkit）
 STAR = "#B91C1C"
@@ -175,6 +186,9 @@ def _venue_header(venue: Venue) -> dict:
     meta = "・".join(p for p in (venue.area, venue.cuisine) if p)
     if meta:
         contents.append(_text(meta, "xs", TEXT, wrap=True, margin="xs"))
+    if venue.price:
+        # 每人大約多少：網站從店家菜單整理的套餐起價，不含服務費
+        contents.append(_text(f"💰 {venue.price.short()} 起・不含服務費", "xs", TEXT, wrap=True, margin="xs"))
     return _box("vertical", contents, backgroundColor=PAPER, paddingAll="18px", paddingBottom="12px")
 
 
@@ -379,6 +393,8 @@ def _cell_state(venue: Venue, day: date) -> str:
     reason = venue.unavailable.get(day, "")
     if reason.startswith("選的時段沒有"):
         return "other"
+    if "價位不在預算" in reason:
+        return "over"
     if reason == "額滿":
         return "full"
     if reason in ("", "沒有資料"):
@@ -390,6 +406,7 @@ _CELL_STYLE = {
     "open": ({"backgroundColor": OK_FILL}, INK),
     "pick": ({"backgroundColor": WHITE, "borderColor": RULE, "borderWidth": "1px"}, INK),
     "other": ({"borderColor": OK_LINE, "borderWidth": "1px"}, INK),
+    "over": ({"borderColor": WARN, "borderWidth": "1px"}, TEXT),
     "full": ({"backgroundColor": FULL_FILL}, TEXT),
     "off": ({}, MUTED),
     "none": ({"borderColor": RULE, "borderWidth": "1px"}, MUTED),
@@ -399,6 +416,7 @@ _LEGEND = [
     ("open", "有位", {"backgroundColor": OK_FILL}),
     ("new", "新釋出", {"backgroundColor": WARN, "cornerRadius": "5px"}),
     ("other", "其他時段有", {"borderColor": OK_LINE, "borderWidth": "1px"}),
+    ("over", "超出預算", {"borderColor": WARN, "borderWidth": "1px"}),
     ("full", "額滿", {"backgroundColor": FULL_FILL}),
     ("off", "公休、不開放", None),
     ("none", "沒資料", {"borderColor": RULE, "borderWidth": "1px"}),
@@ -468,7 +486,9 @@ def _legend(states: set[str]) -> dict:
         return _box("horizontal", [sample, _text(label, "xxs", MUTED, margin="xs", flex=0)], flex=0, alignItems="center")
 
     items = [item(label, swatch) for state, label, swatch in _LEGEND if state in states]
-    return _box("horizontal", items, spacing="lg", margin="md")
+    # 一排三個：狀態多的時候（其他時段有、超出預算、額滿…）一排會超出卡片
+    rows = [_box("horizontal", items[i : i + 3], spacing="lg") for i in range(0, len(items), 3)]
+    return _box("vertical", rows, spacing="sm", margin="md")
 
 
 def _detail_card(venue: Venue, outcome: Outcome, query: Query, today: date) -> dict:
@@ -482,7 +502,8 @@ def _detail_card(venue: Venue, outcome: Outcome, query: Query, today: date) -> d
     party = outcome.party or query.party
     days = outcome.dates or outcome.covered
     states = {_cell_state(venue, d) for d in days}
-    body = [_text(f"{query.date_label(today)}・{query.time_label()}・{party} 位", "xs", TEXT)]
+    budget = f"・{query.budget_label()}" if query.budget_label() else ""
+    body = [_text(f"{query.date_label(today)}・{query.time_label()}・{party} 位{budget}", "xs", TEXT)]
     if venue.first:
         first_day, clock = venue.first
         body.append(_text(f"最早 {day_label(first_day)} {clock}", "lg", OK, weight="bold", margin="sm"))
@@ -499,7 +520,12 @@ def _detail_card(venue: Venue, outcome: Outcome, query: Query, today: date) -> d
     else:
         counts: dict[str, int] = {}
         for reason in venue.unavailable.values():
-            key = "其他時段有" if reason.startswith("選的時段沒有") else _SHORT_REASONS.get(reason, reason)
+            if reason.startswith("選的時段沒有"):
+                key = "其他時段有"
+            elif "價位不在預算" in reason:
+                key = "超出預算"
+            else:
+                key = _SHORT_REASONS.get(reason, reason)
             counts[key] = counts.get(key, 0) + 1
         body.append(_text("這段時間沒有空位", "lg", INK, weight="bold", margin="sm"))
         if counts:
@@ -513,8 +539,9 @@ def _detail_card(venue: Venue, outcome: Outcome, query: Query, today: date) -> d
 
         def cell(day: date) -> dict:
             state = _cell_state(venue, day)
-            target = detail_query(venue, query) if state == "open" else detail_query(venue, query.any_time())
-            action = _tap(target.on(day)) if state in ("open", "other") else None
+            # 其他時段有的：不限時段看那天；超出預算的：不限預算看那天
+            widened = {"other": query.any_time(), "over": query.any_budget()}.get(state, query)
+            action = _tap(detail_query(venue, widened).on(day)) if state in ("open", "other", "over") else None
             return _cell(day, state, fresh=day in fresh_days, action=action)
 
         body.append(_calendar(days, cell))
@@ -587,6 +614,8 @@ def _cover(outcome: Outcome, query: Query, today: date, cards: int) -> dict:
         ),
         *_stale(outcome),
     ]
+    if note := budget_text(outcome):
+        body.append(_text(note, "xxs", TEXT, wrap=True, margin="md"))
     rows = [_venue_row(v, query, single) for v in outcome.venues[:COVER_ROWS]]
     if rows:
         body.append(_text("最早有位的幾家", "xxs", MUTED, weight="bold", margin="lg"))
@@ -624,11 +653,20 @@ def _nothing(view: View) -> dict:
         counts.append(f"{outcome.no_data} 家沒讀到訂位資料")
     if counts:
         body.append(_text("、".join(counts), "xs", TEXT, wrap=True, margin="sm"))
+    if note := budget_text(outcome):
+        body.append(_text(note, "xxs", TEXT, wrap=True, margin="sm"))
     body.extend(_stale(outcome))
     if outcome.elsewhere:
         body.append(_text("同樣這幾天、其他時段有位：", "xs", INK, weight="bold", margin="xl"))
         for name, slots in outcome.elsewhere[:6]:
-            target = Query(party=query.party, start=query.start, end=query.end, restaurant=name)
+            target = Query(
+                party=query.party,
+                start=query.start,
+                end=query.end,
+                restaurant=name,
+                min_budget=query.min_budget,
+                max_budget=query.max_budget,
+            )
             body.append(
                 _box(
                     "horizontal",
@@ -735,7 +773,7 @@ def _menu(view: View) -> dict:
         _text("也可以直接打字，順序隨意", "xs", INK, weight="bold", margin="lg"),
     ]
     saturday = next_one[0] if this_weekend[0] == today else this_weekend[0]
-    examples = [f"米其林 {md(saturday)} 晚餐 4位", "米其林 週六 7點左右 台中"]
+    examples = [f"米其林 {md(saturday)} 晚餐 4位", "米其林 週六 7點左右 台中", "米其林 今晚 3000以下"]
     if outcome is not None and outcome.venues:
         examples.append(f"米其林 {outcome.venues[0].name}")
     else:
@@ -772,12 +810,13 @@ HELP_EXAMPLES = [
     ("米其林 週六 7點左右", "18:00–20:00 的時段"),
     ("米其林 12/5-12/7 台中", "一段日子、只看台中"),
     ("米其林 下週末 三星", "只看三星"),
+    ("米其林 今晚 3000以下", "每人預算（套餐價，不含服務費）"),
     ("米其林 頤宮", "一家店近兩週的日曆"),
 ]
 
 
 def _help(view: View) -> dict:
-    body = [_text("打「米其林」再加上條件，順序隨意：日期、時段、人數、地區、星等或店名。", "sm", INK, wrap=True)]
+    body = [_text("打「米其林」再加上條件，順序隨意：日期、時段、人數、預算、地區、星等或店名。", "sm", INK, wrap=True)]
     for command, note in HELP_EXAMPLES:
         body.append(
             _box(
@@ -822,6 +861,10 @@ def _notice_message(view: View, notice: Notice) -> dict:
         tiles = [_tile("全部店家", "不指定店名", _say("全部店家", query.but(restaurant=""))), _tile("怎麼查", "看範例", _say("怎麼查", "米其林 說明"))]
     elif notice.kind == "empty":
         tiles = [_tile("全台", "不限地區、星等", _say("全台", query.but(area="", awards=())))]
+    elif notice.kind == "budget":
+        tiles = [_tile("不限價位", "每人多少都行", _say("不限價位", query.any_budget()))]
+        if query.max_budget is not None and query.max_budget < 5000:
+            tiles.append(_tile("5千以下", "放寬一點", _say("5千以下", query.under(5000))))
     elif notice.kind == "bib":
         tiles = [_tile("星級餐廳", "看近兩週", _say("星級餐廳", Query()))]
     elif notice.kind == "invalid":
@@ -861,10 +904,11 @@ def _quick_reply(view: View) -> dict | None:
     covered = view.outcome.covered if view.outcome else ()
     items = [{"type": "action", "action": _picker("📅 選日期", view.query, covered, view.today)}]
     groups = refinements(view)
-    order = ["date", "time", "party", "area"]
+    # 超過 13 個會切掉最後面的（地區打字也行）
+    order = ["date", "time", "party", "budget", "area"]
     if view.kind == "menu":
-        # 選單上已經有日期了，Quick Reply 給人數和地區
-        order = ["party", "area"]
+        # 選單上已經有日期了，Quick Reply 給人數、預算和地區
+        order = ["party", "budget", "area"]
     for name in order:
         for option in groups.get(name, []):
             if not option.current:
