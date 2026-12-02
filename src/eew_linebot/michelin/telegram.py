@@ -12,7 +12,17 @@ from html import escape
 from ..tgkit import MAX_CALLBACK_BYTES, TgMessage
 from .models import DaySlots, Notice, Outcome, Venue
 from .query import WEEKDAY_NAMES, Query, day_label, md, next_weekend, weekend
-from .service import SITE, View, broaden, conditions_text, detail_query, refinements, single_day, updated_text
+from .service import (
+    SITE,
+    View,
+    broaden,
+    budget_text,
+    conditions_text,
+    detail_query,
+    refinements,
+    single_day,
+    updated_text,
+)
 
 __all__ = ["NOOP", "TgMessage", "render"]
 
@@ -70,9 +80,15 @@ def _updated_line(outcome: Outcome | None, today: date) -> str:
     return line
 
 
+def _meta(venue: Venue) -> str:
+    """店名後面的小字：地區・料理・每人大約多少"""
+    price = f"{venue.price.short()} 起" if venue.price else ""
+    meta = "・".join(p for p in (venue.area, venue.cuisine, price) if p)
+    return f"　<i>{escape(meta)}</i>" if meta else ""
+
+
 def _venue_block(venue: Venue, outcome: Outcome, query: Query) -> str:
-    meta = "・".join(p for p in (venue.area, venue.cuisine) if p)
-    lines = [f"<b>{_stars(venue)} {escape(venue.name)}</b>" + (f"　<i>{escape(meta)}</i>" if meta else "")]
+    lines = [f"<b>{_stars(venue)} {escape(venue.name)}</b>{_meta(venue)}"]
     day = single_day(outcome, query)
     if day is not None:
         slots = venue.days.get(day)
@@ -89,7 +105,7 @@ def _venue_block(venue: Venue, outcome: Outcome, query: Query) -> str:
 
 
 def _refine_rows(view: View) -> list[list[dict]]:
-    """換條件的按鈕：日期（含選日期）、時段、人數、地區各一排，現在的條件打勾"""
+    """換條件的按鈕：日期（含選日期）、時段、人數、預算、地區各一排，現在的條件打勾"""
     groups = refinements(view)
 
     def button(option) -> dict | None:
@@ -101,6 +117,7 @@ def _refine_rows(view: View) -> list[list[dict]]:
     time_row = [_button("📅 選日期", f"{view.query.any_day().command()} 選日期"), *map(button, groups["time"])]
     rows.append([b for b in time_row if b])
     rows.append([b for b in map(button, groups["party"]) if b])
+    rows.append([b for b in map(button, groups["budget"]) if b])
     if "area" in groups:
         rows.append([b for b in map(button, groups["area"]) if b])
     return [r for r in rows if r]
@@ -113,15 +130,20 @@ def _results(view: View) -> TgMessage:
         "🍽 <b>米其林星級餐廳空位</b>",
         f"<b>{escape(query.date_label(today))}</b>｜{escape(conditions_text(query, party))}",
     ]
+    note = budget_text(outcome)
     if not outcome.venues:
         head.append("😶 <b>沒有空位</b>")
         if outcome.elsewhere:
             others = "、".join(f"{escape(name)}（{n} 個）" for name, n in outcome.elsewhere[:6])
             head.append(f"其他時段有位：{others}")
+        if note:
+            head.append(f"<i>{escape(note)}</i>")
         head.append(_updated_line(outcome, today))
         wider = [_button(label, q) for label, _, q in broaden(query)]
         return TgMessage("\n".join(head), _rows(wider, 3) + _refine_rows(view))
     head.append(f"✅ {outcome.with_slots} 家有位・共 {outcome.total_slots:,} 個時段")
+    if note:
+        head.append(f"<i>{escape(note)}</i>")
     head.append(_updated_line(outcome, today))
     blocks = [_venue_block(v, outcome, query) for v in outcome.venues[:MAX_VENUES]]
     text = "\n".join(head) + "\n\n" + "\n\n".join(blocks)
@@ -140,9 +162,9 @@ def _detail(view: View) -> TgMessage:
     party = outcome.party or query.party
     blocks = []
     for venue in outcome.venues[:4]:
-        meta = "・".join(p for p in (venue.area, venue.cuisine) if p)
-        lines = [f"<b>{_stars(venue)} {escape(venue.name)}</b>" + (f"　<i>{escape(meta)}</i>" if meta else "")]
-        lines.append(f"{escape(query.date_label(today))}・{escape(query.time_label())}・{party} 位")
+        lines = [f"<b>{_stars(venue)} {escape(venue.name)}</b>{_meta(venue)}"]
+        budget = f"・{escape(query.budget_label())}" if query.budget_label() else ""
+        lines.append(f"{escape(query.date_label(today))}・{escape(query.time_label())}・{party} 位{budget}")
         if venue.first:
             first_day, clock = venue.first
             lines.append(f"✅ 最早 <b>{day_label(first_day)} {clock}</b>・{len(venue.open_days)} 天有位")
@@ -187,6 +209,7 @@ def _menu(view: View) -> TgMessage:
         "想什麼時候吃？點下面的按鈕，或直接打字（順序隨意）：",
         "<code>米其林 明天 晚餐 4位</code>",
         "<code>米其林 週六 7點左右 台中</code>",
+        "<code>米其林 今晚 3000以下</code>",
         f"<code>米其林 {escape(outcome.venues[0].name) if outcome and outcome.venues else '頤宮'}</code>",
     ]
     tomorrow = today + timedelta(days=1)
@@ -211,12 +234,13 @@ HELP_LINES = [
     ("米其林 週六 7點左右", "18:00–20:00 的時段"),
     ("米其林 12/5-12/7 台中", "一段日子、只看台中"),
     ("米其林 下週末 三星", "只看三星"),
+    ("米其林 今晚 3000以下", "每人預算（套餐價，不含服務費）"),
     ("米其林 頤宮", "一家店近兩週每一天"),
 ]
 
 
 def _help(view: View) -> TgMessage:
-    lines = ["🍽 <b>米其林空位怎麼查</b>", "打「米其林」再加上條件，順序隨意：日期、時段、人數、地區、星等或店名。", ""]
+    lines = ["🍽 <b>米其林空位怎麼查</b>", "打「米其林」再加上條件，順序隨意：日期、時段、人數、預算、地區、星等或店名。", ""]
     lines += [f"<code>{escape(c)}</code>　{escape(n)}" for c, n in HELP_LINES]
     lines += [
         "",
@@ -237,6 +261,10 @@ def _notice(view: View, notice: Notice) -> TgMessage:
         buttons = [_button("全部店家", query.but(restaurant="")), _button("怎麼查", "米其林 說明")]
     elif notice.kind == "empty":
         buttons = [_button("全台", query.but(area="", awards=()))]
+    elif notice.kind == "budget":
+        buttons = [_button("不限價位", query.any_budget())]
+        if query.max_budget is not None and query.max_budget < 5000:
+            buttons.append(_button("5千以下", query.under(5000)))
     elif notice.kind == "bib":
         buttons = [_button("星級餐廳", Query())]
     elif notice.kind == "invalid":

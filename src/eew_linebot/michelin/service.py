@@ -24,6 +24,8 @@ SITE = "https://ouyang.app/michelin/availability"
 PARTIES = (2, 4, 6)
 # 星級餐廳大多在這幾個地方（台南、新竹各一家，用打字的）
 AREAS = ("台北", "台中", "高雄")
+# 預算的快速選項（每人上限）；其他金額用打字的（「米其林 4000以下」「米其林 6000以上」）
+BUDGETS = (3000, 5000)
 
 
 @dataclass(frozen=True)
@@ -99,11 +101,26 @@ def updated_text(outcome: Outcome | None, today: date) -> str:
 
 
 def conditions_text(query: Query, party: int) -> str:
-    """晚餐・2 位・台北・3 星"""
+    """晚餐・2 位・台北・3 星・3,000 以下"""
     parts = [query.time_label(), f"{party} 位", query.area_label()]
     if query.awards:
         parts.append("、".join(f"{s} 星" for s in query.awards))
+    if budget := query.budget_label():
+        parts.append(budget)
     return "・".join(parts)
+
+
+def budget_text(outcome: Outcome) -> str:
+    """有給預算時，哪些店沒列出來：「只算每人 3,000 以下的那一餐；11 家超出、4 家查不到價位」"""
+    if not outcome.budget:
+        return ""
+    skipped = []
+    if outcome.over_budget:
+        skipped.append(f"{outcome.over_budget} 家超出")
+    if outcome.no_price:
+        skipped.append(f"{outcome.no_price} 家查不到價位")
+    text = f"只算{outcome.budget}的那一餐（套餐價，不含服務費）"
+    return f"{text}；{'、'.join(skipped)}" if skipped else text
 
 
 def single_day(outcome: Outcome, query: Query) -> date | None:
@@ -114,13 +131,22 @@ def single_day(outcome: Outcome, query: Query) -> date | None:
 
 
 def detail_query(venue: Venue, query: Query) -> Query:
-    """看這一家：人數、時段照舊，日期不限"""
-    return Query(party=query.party, meal=query.meal, window=query.window, restaurant=venue.name)
+    """看這一家：人數、時段、預算照舊，日期不限"""
+    return Query(
+        party=query.party,
+        meal=query.meal,
+        window=query.window,
+        restaurant=venue.name,
+        min_budget=query.min_budget,
+        max_budget=query.max_budget,
+    )
 
 
 def broaden(query: Query) -> list[tuple[str, str, Query]]:
     """沒有空位時放寬條件的建議：（按鈕字, 小字, 查詢）"""
     out = []
+    if query.min_budget is not None or query.max_budget is not None:
+        out.append(("不限價位", "每人多少都行", query.any_budget()))
     if query.meal or query.window:
         out.append(("全天", "不限時段", query.any_time()))
     if query.start is not None:
@@ -143,7 +169,7 @@ class Option:
 
 
 def refinements(view: View) -> dict[str, list[Option]]:
-    """換一個條件再查：日期、時段、人數、地區四組，其他條件不變"""
+    """換一個條件再查：日期、時段、人數、預算、地區五組，其他條件不變"""
     query, today = view.query, view.today
 
     def option(label: str, changed: Query) -> Option:
@@ -167,6 +193,7 @@ def refinements(view: View) -> dict[str, list[Option]]:
             option("全天", query.any_time()),
         ],
         "party": [option(f"{n} 位", query.but(party=n)) for n in PARTIES],
+        "budget": [option(f"{n // 1000}千以下", query.under(n)) for n in BUDGETS] + [option("不限價位", query.any_budget())],
     }
     if not query.restaurant:
         groups["area"] = [option("全台", query.but(area=""))] + [option(a, query.but(area=a)) for a in AREAS]

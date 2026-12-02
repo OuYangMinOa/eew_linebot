@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 
-from .query import TAIPEI, day_label, fold
+from .query import TAIPEI, day_label, fold, money
 
 _CLOCK = re.compile(r"\d{2}:\d{2}")
 _TOTAL = re.compile(r"共\s*(\d+)\s*個")
@@ -24,6 +24,40 @@ class DaySlots:
     times: tuple[str, ...]
     # 那天共有幾個時段（網站一天最多列 12 個，多的只給總數）
     total: int
+
+
+@dataclass(frozen=True)
+class Price:
+    """每人大約多少錢（新台幣，套餐的起價，不含服務費）；網站從店家菜單、官網整理的"""
+
+    lunch: int | None = None
+    dinner: int | None = None
+    note: str = ""
+    # 整理的年月 YYYY-MM
+    as_of: str = ""
+
+    def short(self) -> str:
+        """「午 5,880・晚 8,880」「每人 4,750」「晚 5,980」"""
+        lunch, dinner = self.lunch, self.dinner
+        if lunch is not None and dinner is not None:
+            return f"每人 {money(dinner)}" if lunch == dinner else f"午 {money(lunch)}・晚 {money(dinner)}"
+        if dinner is not None:
+            return f"晚 {money(dinner)}"
+        if lunch is not None:
+            return f"午 {money(lunch)}"
+        return ""
+
+
+def _price(raw) -> Price | None:
+    if not isinstance(raw, dict):
+        return None
+
+    def amount(key: str) -> int | None:
+        value = raw.get(key)
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+    price = Price(amount("lunch"), amount("dinner"), str(raw.get("note") or ""), str(raw.get("as_of") or ""))
+    return price if price.short() else None
 
 
 @dataclass(frozen=True)
@@ -49,6 +83,8 @@ class Venue:
     new: frozenset[tuple[date, str]] = frozenset()
     # 有給店名時：沒位子的日子 → 原因（額滿、公休…）
     unavailable: dict[date, str] = field(default_factory=dict)
+    # 網站查不到價位的店是 None
+    price: Price | None = None
 
     @property
     def open_days(self) -> list[date]:
@@ -86,6 +122,10 @@ class Outcome:
     no_slots: int | None = None
     no_data: int | None = None
     page: str = ""
+    # 有給預算時：網站寫的預算（「每人 3,000 以下」）、價位不在範圍裡的店、沒有價位資料的店
+    budget: str = ""
+    over_budget: int | None = None
+    no_price: int | None = None
 
     @property
     def new_count(self) -> int:
@@ -170,6 +210,7 @@ def _venue(raw: dict) -> Venue:
         more_days=tuple(d for d in (_date(t) for t in raw.get("more_days") or []) if d is not None),
         new=new,
         unavailable=unavailable,
+        price=_price(raw.get("price")),
     )
 
 
@@ -214,6 +255,9 @@ def _outcome(data: dict) -> Outcome:
         no_slots=data.get("no_slots"),
         no_data=data.get("no_data"),
         page=_safe_url(data.get("page")),
+        budget=str(data.get("budget", "")),
+        over_budget=data.get("over_budget"),
+        no_price=data.get("no_price"),
     )
 
 
@@ -230,6 +274,11 @@ def _notice(text: str) -> Notice:
         return Notice(f"找不到「{m[1]}」：只有星級餐廳有查空位，店名可以只打一部分", "no_match")
     if text.startswith("空位資料裡沒有符合的店"):
         return Notice("這個地區或星等沒有星級餐廳，放寬條件再查一次", "empty")
+    if m := re.search(r"價位都不在(每人 .+?)裡（(\d+) 家超出預算、(\d+) 家沒有價位資料）", text):
+        detail = "、".join(
+            part for part in (f"{m[2]} 家超出" if m[2] != "0" else "", f"{m[3]} 家查不到價位" if m[3] != "0" else "") if part
+        )
+        return Notice(f"沒有{m[1]}的星級餐廳（{detail}），放寬預算再查", "budget")
     if "都過了" in text or text.startswith("還沒有空位資料"):
         return Notice("空位資料太舊了：ouyang.app 的爬蟲可能沒在跑，晚點再試", "stale")
     if text.startswith("查太多次"):

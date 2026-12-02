@@ -1,8 +1,9 @@
-"""米其林空位的查詢指令：「米其林 明天 晚餐 4位 台北」這類文字 ⇄ Query。
+"""米其林空位的查詢指令：「米其林 明天 晚餐 4位 台北 3000以下」這類文字 ⇄ Query。
 
-使用者可以隨便打（有沒有空格、全形半形、「今晚」「下週六」「7點左右」都行），
+使用者可以隨便打（有沒有空格、全形半形、「今晚」「下週六」「7點左右」「三千以內」都行），
 按鈕送出的指令則由 Query.command() 產生，解析回去要是同一個 Query。
 日期、時間都是台灣時間；午餐、晚餐跟 ouyang.app 的空位頁一樣從 16:00 切開。
+預算是每人多少錢（新台幣，套餐價、不含服務費），網站只留那一餐價位在範圍裡的時段。
 """
 
 from __future__ import annotations
@@ -27,6 +28,13 @@ MEALS: dict[str, tuple[str, str, str]] = {
 }
 STAR_WORDS = {3: "三星", 2: "二星", 1: "一星"}
 HELP_WORDS = {"說明", "幫助", "help", "怎麼用", "教學", "指令", "?"}
+# 預算合理的範圍（每人）：太小的多半是別的數字被當成錢
+MIN_BUDGET, MAX_BUDGET = 100, 200_000
+
+
+def money(amount: int) -> str:
+    """3000 → 3,000"""
+    return f"{amount:,}"
 
 
 def now_taipei() -> datetime:
@@ -64,9 +72,29 @@ class Query:
     restaurant: str = ""
     area: str = ""
     awards: tuple[int, ...] = ()
+    # 每人預算（新台幣）；None 是那頭不限
+    min_budget: int | None = None
+    max_budget: int | None = None
 
     def but(self, **changes) -> Query:
         return replace(self, **changes)
+
+    def any_budget(self) -> Query:
+        return self.but(min_budget=None, max_budget=None)
+
+    def under(self, amount: int) -> Query:
+        return self.but(min_budget=None, max_budget=amount)
+
+    def budget_label(self) -> str:
+        """「3,000 以下」「6,000 以上」「2,000–4,000」；不限是空字串"""
+        low, high = self.min_budget, self.max_budget
+        if low is not None and high is not None:
+            return f"{money(low)}–{money(high)}"
+        if high is not None:
+            return f"{money(high)} 以下"
+        if low is not None:
+            return f"{money(low)} 以上"
+        return ""
 
     @property
     def single_day(self) -> date | None:
@@ -121,6 +149,13 @@ class Query:
         if self.area:
             parts.append(self.area)
         parts.extend(STAR_WORDS[s] for s in sorted(self.awards, reverse=True))
+        low, high = self.min_budget, self.max_budget
+        if low is not None and high is not None:
+            parts.append(f"{low}-{high}元")
+        elif high is not None:
+            parts.append(f"{high}元以下")
+        elif low is not None:
+            parts.append(f"{low}元以上")
         return " ".join(parts)
 
     def tool_args(self, limit: int) -> dict:
@@ -142,6 +177,10 @@ class Query:
             args["area"] = self.area
         if self.awards:
             args["awards"] = [str(s) for s in sorted(self.awards, reverse=True)]
+        if self.min_budget is not None:
+            args["min_budget"] = self.min_budget
+        if self.max_budget is not None:
+            args["max_budget"] = self.max_budget
         return args
 
 
@@ -196,12 +235,24 @@ _CITY = re.compile(
 _DISTRICT = re.compile(r"[\u4e00-\u9fff]{1,3}區|竹北市?")
 # 整段都是這些字的就丟掉：「有沒有位子」「空位」「嗎」
 _FILLER = re.compile(
-    r"(?:有沒有|還有|沒有|有位|有|空位|訂位|位子|位置|座位|位|空檔|時段|查詢|查一下|查|哪家|哪間|哪些|哪裡|可以|可|訂|嗎|呢|吧|嘛|啊|的|喔|哦|請問|幫我|想要|想|要|去|吃|[?!,、。.~])+"
+    r"(?:有沒有|還有|沒有|有位|有|空位|訂位|位子|位置|座位|位|空檔|時段|查詢|查一下|查|哪家|哪間|哪些|哪裡|可以|可|訂|嗎|呢|吧|嘛|啊|的|喔|哦|請問|幫我|想要|想|要|去|吃|"
+    r"每人|每位|人均|均消|預算|價位|價格|[?!,、。.~])+"
 )
 _DAY_OF_MONTH = re.compile(r"(?<![\d/月])(\d{1,2})\s*[日號号](?!\d)")
 _FILLER_EDGE = re.compile(
     r"^(?:請問|幫我查|幫我|查一下|查|想吃|想訂|想去|我想)+|(?:有沒有位子?|還有位子?嗎?|有位子?嗎?|有空位嗎?|的空位|空位|訂位|嗎|呢|吧|[?!])+$"
 )
+
+# 預算（每人）：「3000以下」「三千以內」「5k內」「預算3000」「6000以上」「2000-4000元」「$3,000以下」
+_AMOUNT = r"((?<![\d:/.,])\d[\d,]*(?:\.\d+)?\s*(?:千|k|萬|万)?|[一二兩两三四五六七八九十]\s*(?:千|萬|万)\s*[一二兩两三四五六七八九]?)"
+_MONEY = r"(?:NT\$|\$)?\s*" + _AMOUNT + r"\s*(元|塊|块)?"
+_BUDGET_RANGE = re.compile(r"(預算|budget)?\s*" + _MONEY + _SEP + _MONEY, re.I)
+_BUDGET_UNDER = re.compile(r"(?:預算|budget)?\s*" + _MONEY + r"\s*(?:以下|以內|以内|之內|之内|內|内|有找)", re.I)
+_BUDGET_OVER = re.compile(_MONEY + r"\s*(?:以上|起跳)", re.I)
+_BUDGET_PLAIN = re.compile(r"(?:預算|budget)\s*" + _MONEY, re.I)
+_CN_AMOUNT = re.compile(r"([一二兩两三四五六七八九十])\s*(千|萬|万)\s*([一二兩两三四五六七八九])?")
+_NUM_AMOUNT = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(千|k|萬|万)?", re.I)
+_UNITS = {"千": 1000, "k": 1000, "萬": 10_000, "万": 10_000}
 
 
 def _closest(month: int, day: int, today: date) -> date:
@@ -266,10 +317,50 @@ class _Scanner:
         self.text = f" {text} "
 
     def take(self, pattern: re.Pattern) -> re.Match | None:
-        match = pattern.search(self.text)
-        if match:
-            self.text = f"{self.text[: match.start()]} {self.text[match.end() :]}"
-        return match
+        return self.take_where(pattern, lambda _: True)
+
+    def take_where(self, pattern: re.Pattern, keep) -> re.Match | None:
+        """第一個 keep(match) 成立的"""
+        for match in pattern.finditer(self.text):
+            if keep(match):
+                self.text = f"{self.text[: match.start()]} {self.text[match.end() :]}"
+                return match
+        return None
+
+
+def _money_value(text: str) -> int | None:
+    """「3000」「3,000」「3千」「3.5k」「三千」「兩千五」「1萬」→ 元；不像每人預算的回傳 None"""
+    text = text.strip()
+    if m := _CN_AMOUNT.fullmatch(text):
+        unit = _UNITS[m[2]]
+        value = _CN_NUMBERS[m[1]] * unit + (_CN_NUMBERS[m[3]] * unit // 10 if m[3] else 0)
+    elif m := _NUM_AMOUNT.fullmatch(text):
+        try:
+            number = float(m[1].replace(",", ""))
+        except ValueError:
+            return None
+        value = round(number * _UNITS.get((m[2] or "").lower(), 1))
+    else:
+        return None
+    return value if MIN_BUDGET <= value <= MAX_BUDGET else None
+
+
+def _take_budget(scan: _Scanner) -> tuple[int | None, int | None] | None:
+    """(下限, 上限)；沒寫預算是 None"""
+
+    def marked_range(m: re.Match) -> bool:
+        # 「5-12」這種沒寫單位的不算錢（可能是日期、時間的一部分）
+        marked = m[1] or m[3] or m[5] or "$" in m[0] or re.search(r"[千k萬万]", f"{m[2]}{m[4]}", re.I)
+        return bool(marked) and _money_value(m[2]) is not None and _money_value(m[4]) is not None
+
+    if m := scan.take_where(_BUDGET_RANGE, marked_range):
+        low, high = sorted((_money_value(m[2]), _money_value(m[4])))
+        return low, high
+    for pattern, upper in ((_BUDGET_UNDER, True), (_BUDGET_OVER, False), (_BUDGET_PLAIN, True)):
+        if m := scan.take_where(pattern, lambda m: _money_value(m[1]) is not None):
+            amount = _money_value(m[1])
+            return (None, amount) if upper else (amount, None)
+    return None
 
 
 def parse(text: str, today: date) -> Command | None:
@@ -287,6 +378,14 @@ def parse(text: str, today: date) -> Command | None:
     pick_date = scan.take(_PICK_DATE) is not None
     if scan.take(_BIB):
         return Command("bib")
+
+    # 預算：先拿掉，「3000」才不會被當成別的數字
+    if budget := _take_budget(scan):
+        low, high = budget
+        if low is not None:
+            fields["min_budget"] = low
+        if high is not None:
+            fields["max_budget"] = high
 
     # 日期
     try:
